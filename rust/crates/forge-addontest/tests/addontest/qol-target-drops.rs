@@ -16,7 +16,7 @@ GetLootSlotType = function(i)
 end
 GetLootSlotLink = function(i)
 	local e = entries[i]
-	return not e.cleared and e.id and ('|Hitem:%d:0|h[item]|h'):format(e.id) or nil
+	return not e.cleared and not e.linkUnavailable and e.id and ('|Hitem:%d:0|h[item]|h'):format(e.id) or nil
 end
 GetLootSlotInfo = function(i) return 1, 'Loot', 1, nil, 1, entries[i].locked == true end
 GetLootSourceInfo = function(i) return unpack(entries[i].sources) end
@@ -80,7 +80,7 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 		list(true)
 		grouped = true
 		local a, b, c, d, e = mob(257, 1), mob(257, 2), mob(257, 3), mob(257, 4), mob(257, 5)
-		for _, guid in ipairs({{ a, b, c, d, e }}) do stub.fire('PARTY_KILL', 'Player-0-2', guid) end
+		for _, guid in ipairs({{ a, b, c, d }}) do stub.fire('PARTY_KILL', 'Player-0-2', guid) end
 		rights[a], rights[b], rights[d], rights[e] = 'other', 'mine', 'mine', 'mine'
 		sample({{ item(951, a), item(951, b), item(951, c) }}, false)
 		entries = {{ item(951, d) }}
@@ -88,11 +88,68 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 		stub.fire('LOOT_READY', true)
 		stub.fire('LOOT_OPENED', true, false)
 		stub.fire('LOOT_CLOSED')
+		stub.fire('PARTY_KILL', 'Player-0-2', e)
 		sample({{ item(950, e) }}, false)
 		emit(rate(B.rows[1]))
 	"#
 	));
 	assert_eq!(out[0], "50% (1/2)");
+}
+
+#[test]
+fn reopening_a_partial_window_cannot_turn_missing_loot_into_a_miss() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		grouped = true
+		local a, b = mob(257, 1), mob(257, 2)
+		rights[a], rights[b] = 'mine', 'mine'
+		stub.fire('UNIT_DIED', a)
+		entries = {{ item(950, a), item(951, a) }}
+		LootSlot(1)
+		stub.fire('LOOT_READY', true)
+		stub.fire('LOOT_CLOSED')
+		sample({{ item(951, a) }}, false)
+		emit(rate(B.rows[1]))
+		stub.fire('UNIT_DIED', b)
+		sample({{ item(951, b) }}, false)
+		emit(rate(B.rows[1]))
+	"#
+	));
+	assert_eq!(out, json!(["", "0% (0/1)"]).as_array().unwrap().to_vec());
+}
+
+#[test]
+fn a_manual_open_can_retry_a_snapshot_with_a_temporarily_unreadable_link() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		local a, b, c = mob(257, 1), mob(257, 2), mob(257, 3)
+		for _, guid in ipairs({{ a, b, c }}) do stub.fire('UNIT_DIED', guid) end
+		entries = {{ item(950, a, 2) }}
+		entries[1].linkUnavailable = true
+		stub.fire('LOOT_READY', false)
+		emit(rate(B.rows[1]))
+		entries[1].linkUnavailable = false
+		stub.fire('LOOT_OPENED', false, false)
+		stub.fire('LOOT_READY', false)
+		stub.fire('LOOT_CLOSED')
+		emit(rate(B.rows[1]))
+		entries = {{ item(950, b), item(951, b) }}
+		entries[2].linkUnavailable = true
+		stub.fire('LOOT_READY', false)
+		LootSlot(1)
+		entries = {{ item(951, b) }}
+		stub.fire('LOOT_OPENED', false, false)
+		stub.fire('LOOT_CLOSED')
+		emit(rate(B.rows[1]))
+		sample({{ item(951, b) }}, false)
+		emit(rate(B.rows[1]))
+		sample({{ item(951, c) }}, false)
+		emit(rate(B.rows[1]))
+	"#
+	));
+	assert_eq!(out, json!(["", "100% (1/1)", "100% (1/1)", "100% (1/1)", "50% (1/2)"]).as_array().unwrap().to_vec());
 }
 
 #[test]

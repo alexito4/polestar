@@ -10,8 +10,9 @@ local HISTORY = 48
 local CORPSES = 256
 local DEATH_AGE = 300
 local deaths, corpses, cursor = {}, {}, 0
-local sampled, recent, sampleCursor = {}, {}, 0
-local targets, read, cleared, otherLootAt
+local handled, recent, handledCursor = {}, {}, 0
+local clearEpoch = 0
+local targets, read, cleared, windowSources, otherLootAt
 
 local function npcOf(guid)
 	if type(guid) ~= "string" then return nil end
@@ -37,7 +38,7 @@ local function rememberDeath(_, guid)
 	cursor = cursor % CORPSES + 1
 	local old = corpses[cursor]
 	if old then deaths[old] = nil end
-	corpses[cursor], deaths[guid] = guid, { at = GetTime(), solo = soloNow() }
+	corpses[cursor], deaths[guid] = guid, { at = GetTime(), solo = soloNow(), clearEpoch = clearEpoch }
 end
 
 local LOOT_CAST = { [921] = true, [8613] = true, [8617] = true, [8618] = true, [10768] = true }
@@ -46,11 +47,32 @@ local function lootCast(_, unit, _, spell)
 end
 
 local function closed()
-	read, cleared = nil, nil
+	read, cleared, windowSources = nil, nil, nil
 end
 
-local function beforeRead()
-	if not read then cleared = true end
+-- Once a corpse was sampled, or one of its slots vanished before a
+-- complete read, reopening it cannot establish another opportunity.
+local function markHandled(guid)
+	if handled[guid] then return end
+	handledCursor = handledCursor % CORPSES + 1
+	local old = recent[handledCursor]
+	if old then handled[old] = nil end
+	recent[handledCursor], handled[guid] = guid, true
+end
+
+local function beforeRead(_, slot)
+	if read or not targets then return end
+	cleared = true
+	slot = C.Readable(slot)
+	local sources = windowSources and windowSources[slot]
+	if sources then
+		for _, guid in ipairs(sources) do markHandled(guid) end
+		windowSources[slot] = nil
+	else
+		-- An unattributed slot could have come from any corpse already
+		-- dead. Require a death observed after this clear before counting.
+		clearEpoch = clearEpoch + 1
+	end
 end
 
 local function changed()
@@ -111,6 +133,7 @@ end
 local CORPSE_UNITS = { "target", "mouseover", "softinteract" }
 local function isCorpse(guid, now)
 	local death = deaths[guid]
+	if clearEpoch > 0 and not (death and death.clearEpoch == clearEpoch) then return false end
 	if death and now - death.at <= DEATH_AGE then return true end
 	if not (UnitGUID and UnitIsDead) then return false end
 	for _, unit in ipairs(CORPSE_UNITS) do
@@ -124,12 +147,14 @@ end
 -- snapshot incomplete. Never substitute the current target for a source.
 local function slotSources(found, item, locked, ...)
 	local n = select("#", ...)
-	if n == 0 or n % 2 ~= 0 then return false end
+	if n == 0 or n % 2 ~= 0 then return nil end
+	local sources = {}
 	for i = 1, n, 2 do
 		local guid, amount = C.Readable((select(i, ...))), C.Readable((select(i + 1, ...)))
-		if type(guid) ~= "string" or guid == "" then return false end
+		if type(guid) ~= "string" or guid == "" then return nil end
 		local npc = npcOf(guid)
 		if npc then
+			sources[#sources + 1] = guid
 			local s = found[guid]
 			if not s then s = { npc = npc, items = {} }; found[guid] = s end
 			if item then
@@ -142,25 +167,30 @@ local function slotSources(found, item, locked, ...)
 			end
 		end
 	end
-	return true
+	return sources
 end
 
 local function snapshot(n, types)
-	local found = {}
+	local found, sources, complete = {}, {}, true
 	for slot = 1, n do
 		local kind = C.Readable(GetLootSlotType(slot))
 		local item, locked
 		if kind == types.Item then
 			local link = C.Readable(GetLootSlotLink(slot))
 			item = type(link) == "string" and tonumber(link:match("item:(%d+)"))
-			if not item then return nil end
+			if not item then complete = false end
 			locked = C.Readable((select(6, GetLootSlotInfo(slot))))
-		elseif kind ~= types.Money and kind ~= types.Currency then
+		elseif kind ~= nil and kind == types.None then
+			beforeRead(nil, slot)
 			return nil
+		elseif kind ~= types.Money and kind ~= types.Currency then
+			complete = false
 		end
-		if not slotSources(found, item, locked, GetLootSourceInfo(slot)) then return nil end
+		sources[slot] = slotSources(found, item, locked, GetLootSourceInfo(slot))
+		if not sources[slot] then complete = false end
 	end
-	return found
+	if complete then return found end
+	windowSources = sources
 end
 
 local function stillNeeded(info)
@@ -183,9 +213,9 @@ local function readWindow()
 	if IsFishingLoot and C.Readable(IsFishingLoot()) ~= false then return end
 	local n = C.Readable(GetNumLootItems())
 	if type(n) ~= "number" or n < 1 then return end
-	read = true
 	local byNPC, found = {}, snapshot(n, types)
 	if not found then return end
+	read, windowSources = true, nil
 	for _, info in pairs(targets) do
 		if info.dropGoal and info.npc and stillNeeded(info) then
 			byNPC[info.npc] = byNPC[info.npc] or {}
@@ -199,17 +229,15 @@ local function readWindow()
 		local goals = byNPC[loot.npc]
 		local death = deaths[guid]
 		local soloDeath = solo and death and death.solo and now - death.at <= DEATH_AGE
-		if goals and not sampled[guid] and isCorpse(guid, now) and ownLoot(guid, soloDeath) then
+		if goals and not handled[guid] and isCorpse(guid, now) and ownLoot(guid, soloDeath) then
 			local counted
 			for goal, info in pairs(goals) do
 				local quantity = loot.items[goal.item]
 				if quantity ~= false and record(info, guid, quantity or 0, at) then counted = true end
 			end
 			if counted then
-				sampleCursor = sampleCursor % CORPSES + 1
-				local old = recent[sampleCursor]
-				if old then sampled[old] = nil end
-				recent[sampleCursor], sampled[guid], any = guid, true, true
+				markHandled(guid)
+				any = true
 			end
 		end
 	end
