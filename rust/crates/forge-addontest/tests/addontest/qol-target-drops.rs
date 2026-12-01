@@ -69,7 +69,9 @@ fn solo_loot_records_each_corpse_once_and_keeps_item_quantities_separate() {
 	"#
 	));
 	assert_eq!(out[0], json!(["50% (1/2)", "100% (1/1)", "5/12"]));
-	assert!(out[1][0].as_str().unwrap().contains("4 items over 3 observed loot opportunities"));
+	let tip = out[1][0].as_str().unwrap();
+	assert!(tip.contains("Observed (all mobs): 67% (2/3)"));
+	assert!(tip.contains("Cumulative drops · 4 items"));
 	assert_eq!(out[1][1], true);
 }
 
@@ -91,9 +93,14 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 		stub.fire('PARTY_KILL', 'Player-0-2', e)
 		sample({{ item(950, e) }}, false)
 		emit(rate(B.rows[1]))
+		B.rows[2]:GetScript('OnEnter')(B.rows[2])
+		emit(table.concat(GameTooltip.lines, '\n'))
 	"#
 	));
 	assert_eq!(out[0], "50% (1/2)");
+	let tip = out[1].as_str().unwrap();
+	assert!(tip.contains("Observed (all mobs): 50% (1/2)"));
+	assert!(!tip.contains("Observed (this mob)"));
 }
 
 #[test]
@@ -232,6 +239,100 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 	assert_eq!(out[5][1], "5/12");
 	let tip = out[5][2].as_str().unwrap();
 	assert!(tip.contains("Kobold Worker | 0% (0/1)") && tip.contains("Kobold Laborer | 50% (1/2)"));
+	assert!(tip.contains("Observed (all mobs): 33% (1/3)"));
 	assert_eq!(out[5][3], true, "the chart contains a plateau between observations");
 	assert_eq!(out[6], json!(["", true]));
+}
+
+#[test]
+fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_ties() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		local a, b, c = mob(257, 1), mob(257, 2), mob(80, 3)
+		for _, guid in ipairs({{ a, b, c }}) do stub.fire('UNIT_DIED', guid) end
+		sample({{ item(950, a), item(951, b), item(951, c) }}, false)
+		local worker, laborer = B.rows[1], B.rows[2]
+		local function hasTone(row, tone)
+			local r, g, b = row.Drop:GetTextColor()
+			local er, eg, eb = Polestar.Theme.Color(tone)
+			return r == er and g == eg and b == eb
+		end
+		emit({{ hasTone(worker, 'textDim'), hasTone(laborer, 'textDim') }})
+		local workerChance = 40
+		Polestar.QuestDB.GetObjectiveMobs = function()
+			return {{ 'Kobold Worker', 'Kobold Laborer' }},
+				{{ {{ id = 257, chance = workerChance }}, {{ id = 80, chance = 32.4 }} }}
+		end
+		Polestar.Fire('QUESTDB_LOADED')
+		stub.runTimers()
+		emit({{ hasTone(worker, 'success'), hasTone(laborer, 'danger'), rate(worker), rate(laborer) }})
+		worker:GetScript('OnEnter')(worker)
+		local ok = '|c' .. Polestar.Theme.Hex('success') .. '50% (1/2)|r'
+		local bad = '|c' .. Polestar.Theme.Hex('danger') .. '0% (0/1)|r'
+		emit({{ GameTooltip.lines[2], table.concat(GameTooltip.lines, '\n'):find(ok, 1, true) ~= nil }})
+		worker:GetScript('OnLeave')(worker)
+		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
+		worker:GetScript('OnEnter')(worker)
+		local tip = table.concat(GameTooltip.lines, '\n')
+		emit({{ tip:find(ok, 1, true) ~= nil, tip:find(bad, 1, true) ~= nil,
+			tip:find('Observed (all mobs): 33% (1/3)', 1, true) ~= nil }})
+		worker:GetScript('OnLeave')(worker)
+		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
+		workerChance = 50
+		Polestar.Fire('QUESTDB_LOADED')
+		stub.runTimers()
+		emit(hasTone(worker, 'textDim'))
+	"#
+	));
+	assert_eq!(out[0], json!([true, true]));
+	assert_eq!(out[1], json!([true, true, "50% (1/2)", "0% (0/1)"]));
+	assert_eq!(out[2], json!(["Candle · 40% · 5/12", true]));
+	assert_eq!(out[3], json!([true, true, true]));
+	assert_eq!(out[4], true);
+}
+
+#[test]
+fn tooltip_charts_compare_recent_loot_to_its_mob_mix_and_show_miss_streaks() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		-- Saved by the old build, with an older stack outside the visible history.
+		local saved = {{ mobs = {{ [257] = {{ hits = 1, samples = 3 }}, [80] = {{ hits = 1, samples = 2 }} }},
+			history = {{ {{ 100, 2, mob(257, 2) }}, {{ 103, 2, mob(80, 3) }},
+				{{ 110, 5, mob(80, 4) }}, {{ 113, 5, mob(257, 5) }} }},
+			before = 2, total = 5, samples = 5 }}
+		Polestar.CharState().questDrops = {{ [7] = {{ [950] = saved }} }}
+		local missing
+		Polestar.QuestDB.GetDropChance = function(id, npc)
+			assert(id == 950)
+			if npc == 257 then return 20 end
+			if not missing then return 60 end
+		end
+		local charts
+		GameTooltip_InsertFrame = function(_, frame) charts = frame end
+		local row = B.rows[1]
+		local function hover()
+			row:GetScript('OnEnter')(row)
+			local rendered, hits, misses, dots = {{}}, 0, 0, 0
+			for _, region in ipairs({{ charts:GetRegions() }}) do
+				if region:IsShown() and region:GetObjectType() == 'FontString' then
+					rendered[#rendered + 1] = region:GetText()
+				elseif region:IsShown() then
+					local _, _, _, _, y = region:GetPoint()
+					if y == 3 and region:GetHeight() == 8 then hits = hits + 1
+					elseif y == 3 and region:GetHeight() == 2 then misses = misses + 1
+					elseif region:GetWidth() == 2 and region:GetHeight() == 2 then dots = dots + 1 end
+				end
+			end
+			row:GetScript('OnLeave')(row)
+			return {{ rendered, hits, misses, dots > 1 }}
+		end
+		emit(hover())
+		missing = true
+		emit(hover())
+	"#
+	));
+	assert_eq!(out[0], json!([["Loots with drops: 1 observed · 1.6 expected", "Drop history · longest miss streak: 2"], 1, 3, true]));
+	assert_eq!(out[1], json!([["Loots with drops: 1 observed", "Drop history · longest miss streak: 2"], 1, 3, false]));
 }

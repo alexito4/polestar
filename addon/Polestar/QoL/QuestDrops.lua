@@ -285,15 +285,32 @@ ns.RegisterEvent("QUEST_REMOVED", function(_, quest)
 	if all and quest and all[quest] then all[quest] = nil; changed() end
 end)
 
+local function rateText(hits, samples)
+	return L["%d%% (%d/%d)"]:format(math.floor(100 * hits / samples + 0.5), hits, samples)
+end
+
 function Drops.Rate(info)
 	if not QoL.On("targetDropStats") then return nil end
 	local entry = stats(info)
 	local mob = entry and entry.mobs[info.npc]
 	if not mob then return nil end
-	return L["%d%% (%d/%d)"]:format(math.floor(100 * mob.hits / mob.samples + 0.5), mob.hits, mob.samples)
+	local chance = info.chance
+	local tone
+	if type(chance) == "number" and chance > 0 then
+		local observed = 100 * mob.hits / mob.samples
+		if observed > chance then tone = "success"
+		elseif observed < chance then tone = "danger" end
+	end
+	return rateText(mob.hits, mob.samples), tone
 end
 
-local chart, segments
+local function tooltipRate(info)
+	local rate, tone = Drops.Rate(info)
+	if tone then return "|c" .. ns.Theme.Hex(tone) .. rate .. "|r" end
+	return rate
+end
+
+local chart, segments, lootLabel, historyLabel
 local WIDTH, HEIGHT = 156, 34
 local function drawSegment(i, x, y, w, h, tone)
 	local tex = segments[i]
@@ -307,54 +324,170 @@ local function drawSegment(i, x, y, w, h, tone)
 	tex:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", x, 3 + y)
 	tex:SetSize(math.max(w, 1), math.max(h, 1))
 	tex:Show()
+	return i + 1
 end
 
-local function plot(tip, entry)
-	if not GameTooltip_InsertFrame then return end
-	if not chart then
-		chart = ns.CreateFrameUnder("Frame", nil, tip)
-		chart:SetSize(WIDTH + 2, HEIGHT + 7)
-		chart:EnableMouse(false)
-		segments = {}
-	end
+local function drawStep(i, x, y, nextX, nextY)
+	if nextX > x then i = drawSegment(i, x, y, nextX - x, 1, "accent") end
+	return drawSegment(i, nextX, y, 1, nextY - y, "accent")
+end
+
+local function plotTime(i, base, entry)
 	local history = entry.history
 	local first, latest = history[1][1], history[#history][1]
 	local span = math.max(latest - first, 1)
-	local x, y, i = 0, HEIGHT * (entry.before or 0) / math.max(entry.total, 1), 1
-	drawSegment(i, 0, 0, WIDTH, 1, "textDim")
+	local scale = HEIGHT / math.max(entry.total, 1)
+	local x, y = 0, base + scale * (entry.before or 0)
+	i = drawSegment(i, 0, base, WIDTH, 1, "textDim")
 	for _, sample in ipairs(history) do
-		local nextY = HEIGHT * sample[2] / math.max(entry.total, 1)
-		if nextY ~= y then
+		local nextY = base + scale * sample[2]
+		if nextY > y then
 			local nextX = WIDTH * (sample[1] - first) / span
-			drawSegment(i + 1, x, y, nextX - x, 1, "accent")
-			drawSegment(i + 2, nextX, y, 1, nextY - y, "accent")
-			x, y, i = nextX, nextY, i + 2
+			i = drawStep(i, x, y, nextX, nextY)
+			x, y = nextX, nextY
 		end
 	end
-	drawSegment(i + 1, x, y, WIDTH - x, 1, "accent")
-	for j = i + 2, #segments do segments[j]:Hide() end
+	return drawSegment(i, x, y, WIDTH - x, 1, "accent")
+end
+
+-- The old history already records the corpse and running item count. Each
+-- increase is one hit, even for a stack, and the count before the retained
+-- history tells us whether its first corpse dropped anything.
+local function lootSeries(entry, item)
+	local getChance = ns.QuestDB and ns.QuestDB.GetDropChance
+	local series, prior = {}, entry.before or 0
+	local hits, streak, longest = 0, 0, 0
+	local expected = getChance and 0
+	for i, sample in ipairs(entry.history) do
+		local drop = sample[2] > prior
+		prior = sample[2]
+		if drop then
+			hits, streak = hits + 1, 0
+		else
+			streak = streak + 1
+			longest = math.max(longest, streak)
+		end
+		if expected then
+			local npc = npcOf(sample[3])
+			local chance = npc and getChance(item, npc)
+			-- A partial baseline would compare different sets of corpses.
+			if type(chance) == "number" and chance > 0 and chance <= 100 then
+				expected = expected + chance / 100
+			else
+				expected = nil
+			end
+		end
+		series[i] = { drop = drop, expected = expected }
+	end
+	return series, hits, expected, longest
+end
+
+local function plotLoot(i, base, series, hits, expected)
+	local step = WIDTH / #series
+	local scale = HEIGHT / math.max(hits, expected or 0, 1)
+	i = drawSegment(i, 0, base, WIDTH, 1, "textDim")
+	if expected then
+		local dot, left = 0, 0
+		for n, point in ipairs(series) do
+			local rightX = n * step
+			-- Space dots in pixels even for very short or long histories.
+			while dot <= rightX do
+				local fraction = (dot - (rightX - step)) / step
+				local value = left + fraction * (point.expected - left)
+				i = drawSegment(i, dot, base + value * scale, 2, 2, "textDim")
+				dot = dot + 4
+			end
+			left = point.expected
+		end
+	end
+	local x, y, count = 0, base, 0
+	for n, point in ipairs(series) do
+		if point.drop then
+			count = count + 1
+			local nextX, nextY = n * step, base + count * scale
+			i = drawStep(i, x, y, nextX, nextY)
+			x, y = nextX, nextY
+		end
+	end
+	return drawSegment(i, x, y, WIDTH - x, 1, "accent")
+end
+
+local function plotHistory(i, series)
+	local step = WIDTH / #series
+	local width = math.min(step - 1, 4)
+	for n, point in ipairs(series) do
+		local x = (n - 0.5) * step - width / 2
+		i = drawSegment(i, x, 0, width, point.drop and 8 or 2, point.drop and "accent" or "textDim")
+	end
+	return i
+end
+
+local function placeLabel(label, text, y)
+	ns.Theme.Font(label, "small")
+	label:SetTextColor(ns.Theme.Color("text"))
+	label:ClearAllPoints()
+	label:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 0, y)
+	label:SetText(text)
+	return label:GetStringHeight()
+end
+
+local function plot(tip, entry, item)
+	if not GameTooltip_InsertFrame then return end
+	if not chart then
+		chart = ns.CreateFrameUnder("Frame", nil, tip)
+		chart:EnableMouse(false)
+		lootLabel = chart:CreateFontString(nil, "OVERLAY")
+		historyLabel = chart:CreateFontString(nil, "OVERLAY")
+		segments = {}
+	end
+	local series, hits, expected, longest = lootSeries(entry, item)
+	local historyY = 13
+	local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY)
+	local lootY = historyY + historyH + 2
+	local label = expected and L["Loots with drops: %d observed · %.1f expected"]:format(hits, expected)
+		or L["Loots with drops: %d observed"]:format(hits)
+	local labelY = lootY + HEIGHT + 6
+	local labelH = placeLabel(lootLabel, label, labelY)
+	local timeY = labelY + labelH + 4
+	chart:SetSize(math.max(WIDTH + 2, lootLabel:GetStringWidth(), historyLabel:GetStringWidth()), timeY + HEIGHT + 4)
+	local nextSegment = plotTime(1, timeY, entry)
+	nextSegment = plotLoot(nextSegment, lootY, series, hits, expected)
+	nextSegment = plotHistory(nextSegment, series)
+	for i = nextSegment, #segments do segments[i]:Hide() end
 	GameTooltip_InsertFrame(tip, chart)
 end
 
 function Drops.Tooltip(tip, info, names, infos)
 	if not QoL.On("targetDropStats") then return end
-	local entry = stats(info)
+	local chartInfo = info
+	local entry = stats(chartInfo)
+	local summaryItem
 	if names and #names > 1 then
 		for _, name in ipairs(names) do
-			local rate = Drops.Rate(infos[name])
+			local rate = tooltipRate(infos[name])
 			if rate then
 				tip:AddDoubleLine(name, rate)
-				if not entry then entry = stats(infos[name]) end
+				if not entry then
+					chartInfo = infos[name]
+					entry, summaryItem = stats(chartInfo), chartInfo.item
+				end
 			end
 		end
 	else
-		local rate = Drops.Rate(info)
-		if rate then tip:AddLine(L["Observed drop rate: %s"]:format(rate), 1, 1, 1, true) end
+		local rate = tooltipRate(info)
+		if rate then tip:AddLine(L["Observed (this mob): %s"]:format(rate), 1, 1, 1, true) end
 	end
 	if not entry then return end
-	tip:AddLine(L["%d items over %d observed loot opportunities"]:format(entry.total, entry.samples), 1, 1, 1, true)
+	-- Pool successful corpses across the objective. Stack quantities are
+	-- already tracked separately for the chart.
+	local hits = 0
+	for _, mob in pairs(entry.mobs) do hits = hits + mob.hits end
+	local overall = rateText(hits, entry.samples)
+	local summary = summaryItem and L["Observed for %s (all mobs): %s"]:format(summaryItem, overall)
+		or L["Observed (all mobs): %s"]:format(overall)
+	tip:AddLine(summary, 1, 1, 1, true)
 	local history = entry.history
 	local span = history[#history][1] - history[1][1]
-	tip:AddLine(L["Cumulative drops over time · %d s"]:format(span), 1, 1, 1, true)
-	plot(tip, entry)
+	tip:AddLine(L["Cumulative drops · %d items · %d s"]:format(entry.total, span), 1, 1, 1, true)
+	plot(tip, entry, chartInfo.dropGoal.item)
 end

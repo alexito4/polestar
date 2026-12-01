@@ -2472,7 +2472,7 @@ do
 		local tone = look and select(2, Buttons.TargetLook(look[1], r.applied, look[2], look[3])) or "danger"
 		color(r.Name, tone)
 		color(r.Note, "textDim")
-		if r.Drop then color(r.Drop, "textDim") end
+		if r.Drop then color(r.Drop, r.psDropTone or "textDim") end
 		color(r.Mark, (r.closeUnit or r.psNear) and "success" or (tone == "success" and "textDim" or "danger"))
 		local p = r.info and r.info.progress
 		local cur, max = p and tonumber(p.cur), p and tonumber(p.max)
@@ -2910,7 +2910,9 @@ do
 	local function layout(r)
 		local st = r.psStyle or TL.STYLES.full
 		local face, mark, name, note, count = r.Face, r.Mark, r.Name, r.Note, r.Count
-		local rate = Drops and not st.tile and not r.all and Drops.Rate(r.info)
+		local rate, rateTone
+		if Drops and not st.tile and not r.all then rate, rateTone = Drops.Rate(r.info) end
+		r.psDropTone = rateTone
 		local drop = r.Drop
 		if rate or drop:IsShown() then
 			drop:SetText(rate or "")
@@ -3012,6 +3014,7 @@ do
 		r.psLaidStyle, r.psLaidLevel, r.psLaidSide, r.psLaidUp = st, r:GetFrameLevel(), r.psSide, r.psUp
 		r.psLaidApplied, r.psLaidCur, r.psLaidMax, r.psLaidNote = r.applied, p and p.cur, p and p.max, note:GetText()
 		r.psLaidDrop = Drops and Drops.revision
+		r.psLaidDropChance = r.info and r.info.chance
 	end
 	TL.layout = layout
 	local paintCount = layout
@@ -3025,7 +3028,7 @@ do
 		return r.psLaidStyle == (r.psStyle or TL.STYLES.full) and r.psLaidLevel == r:GetFrameLevel()
 			and r.psLaidSide == r.psSide and r.psLaidUp == r.psUp and r.psLaidApplied == r.applied
 			and r.psLaidCur == (p and p.cur) and r.psLaidMax == (p and p.max) and r.psLaidNote == r.Note:GetText()
-			and r.psLaidDrop == (Drops and Drops.revision)
+			and r.psLaidDrop == (Drops and Drops.revision) and r.psLaidDropChance == (r.info and r.info.chance)
 	end
 
 	paintCounts = function()
@@ -4161,7 +4164,7 @@ local function refresh()
 	end
 	-- Counts change with every kill and loot, and a drop chance can arrive
 	-- with the QuestDB after the rows: not in the signature (the count is
-	-- painted in combat too, the chance read by the tooltip).
+	-- painted in combat too, the chance read by the tooltip and drop-rate colour).
 	-- The list's own records: a row shares its name's record while it shows
 	-- this list (applyRows), and keeps an older one while a fight holds it on
 	-- an earlier step, so that one is left as it was.
