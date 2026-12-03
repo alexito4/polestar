@@ -13,6 +13,7 @@ local deaths, corpses, cursor = {}, {}, 0
 local handled, recent, handledCursor = {}, {}, 0
 local clearEpoch = 0
 local targets, read, cleared, windowSources, otherLootAt
+local partyRecent = setmetatable({}, { __mode = "k" })
 
 local function npcOf(guid)
 	if type(guid) ~= "string" then return nil end
@@ -269,15 +270,49 @@ local function partyKill(event, _, guid)
 			local entry = stats(info, true)
 			if not counted[entry] then
 				entry.partyKills = (entry.partyKills or 0) + 1
+				local yield = entry.partyYield
+				if not yield then
+					yield = { kills = 0, items = 0, history = {} }
+					entry.partyYield = yield
+				end
+				yield.kills = yield.kills + 1
+				local history = yield.history
+				if #history >= HISTORY then yield.before = table.remove(history, 1)[2] end
+				history[#history + 1] = { yield.kills, yield.items }
+				partyRecent[entry] = { item = info.dropGoal.item, at = death.at }
 				counted[entry] = true
 			end
 		end
 	end
 end
 
+-- Receipts are credited to the objective's running total without guessing
+-- which corpse supplied the item. Group members' receipt lines do not count.
+local function partyLoot(_, message)
+	if not (IsInGroup and C.Readable(IsInGroup()) == true) or not next(partyRecent) then return end
+	local item, _, quantity = C.PersonalLoot(message)
+	if not item or quantity <= 0 then return end
+	local now = GetTime()
+	for entry, recent in pairs(partyRecent) do
+		if now - recent.at > DEATH_AGE then
+			partyRecent[entry] = nil
+		elseif item == recent.item then
+			local yield = entry.partyYield
+			yield.items = yield.items + quantity
+			yield.history[#yield.history][2] = yield.items
+		end
+	end
+end
+
+local function leavingWorld()
+	closed()
+	for entry in pairs(partyRecent) do partyRecent[entry] = nil end
+end
+
 local events = {
 	UNIT_DIED = rememberDeath, PARTY_KILL = partyKill, UNIT_SPELLCAST_SUCCEEDED = lootCast,
-	LOOT_OPENED = opened, LOOT_SLOT_CLEARED = beforeRead, LOOT_CLOSED = closed, PLAYER_LEAVING_WORLD = closed,
+	LOOT_OPENED = opened, LOOT_SLOT_CLEARED = beforeRead, LOOT_CLOSED = closed, CHAT_MSG_LOOT = partyLoot,
+	PLAYER_LEAVING_WORLD = leavingWorld,
 }
 local listening = false
 local function sync()
@@ -287,7 +322,7 @@ local function sync()
 	for event, fn in pairs(events) do
 		if on then ns.RegisterEvent(event, fn) else ns.UnregisterEvent(event, fn) end
 	end
-	closed()
+	leavingWorld()
 	if not on then targets = nil end
 	changed()
 end
@@ -299,7 +334,12 @@ end)
 ns.RegisterEvent("QUEST_REMOVED", function(_, quest)
 	local all = ns.CharState().questDrops
 	quest = C.Readable(quest)
-	if all and quest and all[quest] then all[quest] = nil; changed() end
+	local removed = all and quest and all[quest]
+	if removed then
+		for _, entry in pairs(removed) do partyRecent[entry] = nil end
+		all[quest] = nil
+		changed()
+	end
 end)
 
 local function rateText(hits, samples)
@@ -327,7 +367,7 @@ local function tooltipRate(info)
 	return rate
 end
 
-local chart, segments, lootLabel, historyLabel
+local chart, segments, lootLabel, historyLabel, partyLabel
 local WIDTH, HEIGHT = 156, 34
 local function drawSegment(i, x, y, w, h, tone)
 	local tex = segments[i]
@@ -349,12 +389,10 @@ local function drawStep(i, x, y, nextX, nextY)
 	return drawSegment(i, nextX, y, 1, nextY - y, "accent")
 end
 
-local function plotTime(i, base, entry)
-	local history = entry.history
-	local first, latest = history[1][1], history[#history][1]
-	local span = math.max(latest - first, 1)
-	local scale = HEIGHT / math.max(entry.total, 1)
-	local x, y = 0, base + scale * (entry.before or 0)
+local function plotCumulative(i, base, history, total, before, first)
+	local span = math.max(history[#history][1] - first, 1)
+	local scale = HEIGHT / math.max(total, 1)
+	local x, y = 0, base + scale * (before or 0)
 	i = drawSegment(i, 0, base, WIDTH, 1, "textDim")
 	for _, sample in ipairs(history) do
 		local nextY = base + scale * sample[2]
@@ -429,12 +467,12 @@ local function plotLoot(i, base, series, hits, expected)
 	return drawSegment(i, x, y, WIDTH - x, 1, "accent")
 end
 
-local function plotHistory(i, series)
+local function plotHistory(i, series, base)
 	local step = WIDTH / #series
 	local width = math.min(step - 1, 4)
 	for n, point in ipairs(series) do
 		local x = (n - 0.5) * step - width / 2
-		i = drawSegment(i, x, 0, width, point.drop and 8 or 2, point.drop and "accent" or "textDim")
+		i = drawSegment(i, x, base, width, point.drop and 8 or 2, point.drop and "accent" or "textDim")
 	end
 	return i
 end
@@ -445,6 +483,7 @@ local function placeLabel(label, text, y)
 	label:ClearAllPoints()
 	label:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 0, y)
 	label:SetText(text)
+	label:Show()
 	return label:GetStringHeight()
 end
 
@@ -457,19 +496,37 @@ local function plot(tip, entry, item)
 		historyLabel = chart:CreateFontString(nil, "OVERLAY")
 		segments = {}
 	end
-	local series, hits, expected, longest = lootSeries(entry, item)
-	local historyY = 13
-	local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY)
-	local lootY = historyY + historyH + 2
-	local label = expected and L["Loots with drops: %d observed · %.1f expected"]:format(hits, expected)
-		or L["Loots with drops: %d observed"]:format(hits)
-	local labelY = lootY + HEIGHT + 6
-	local labelH = placeLabel(lootLabel, label, labelY)
-	local timeY = labelY + labelH + 4
-	chart:SetSize(math.max(WIDTH + 2, lootLabel:GetStringWidth(), historyLabel:GetStringWidth()), timeY + HEIGHT + 4)
-	local nextSegment = plotTime(1, timeY, entry)
-	nextSegment = plotLoot(nextSegment, lootY, series, hits, expected)
-	nextSegment = plotHistory(nextSegment, series)
+	local nextSegment, height, width = 1, 0, WIDTH + 2
+	local yield = entry.partyYield
+	if yield then
+		if not partyLabel then partyLabel = chart:CreateFontString(nil, "OVERLAY") end
+		local labelY = HEIGHT + 6
+		height = labelY + placeLabel(partyLabel, L["Your items by party kill"], labelY)
+		width = math.max(width, partyLabel:GetStringWidth())
+		nextSegment = plotCumulative(nextSegment, 0, yield.history, yield.items, yield.before, yield.history[1][1] - 1)
+	elseif partyLabel then
+		partyLabel:Hide()
+	end
+	if entry.samples > 0 then
+		local series, hits, expected, longest = lootSeries(entry, item)
+		local historyY = height + 13
+		local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY)
+		local lootY = historyY + historyH + 2
+		local label = expected and L["Loots with drops: %d observed · %.1f expected"]:format(hits, expected)
+			or L["Loots with drops: %d observed"]:format(hits)
+		local labelY = lootY + HEIGHT + 6
+		local labelH = placeLabel(lootLabel, label, labelY)
+		local timeY = labelY + labelH + 4
+		height = timeY + HEIGHT
+		width = math.max(width, lootLabel:GetStringWidth(), historyLabel:GetStringWidth())
+		nextSegment = plotCumulative(nextSegment, timeY, entry.history, entry.total, entry.before, entry.history[1][1])
+		nextSegment = plotLoot(nextSegment, lootY, series, hits, expected)
+		nextSegment = plotHistory(nextSegment, series, historyY - 13)
+	else
+		lootLabel:Hide()
+		historyLabel:Hide()
+	end
+	chart:SetSize(width, height + 4)
 	for i = nextSegment, #segments do segments[i]:Hide() end
 	GameTooltip_InsertFrame(tip, chart)
 end
@@ -496,12 +553,19 @@ function Drops.Tooltip(tip, info, names, infos)
 		if rate then tip:AddLine(L["Observed (this mob): %s"]:format(rate), 1, 1, 1, true) end
 	end
 	if not entry then return end
-	if entry.partyKills then
+	local yield = entry.partyYield
+	if entry.partyKills and (not yield or entry.partyKills ~= yield.kills) then
 		local count = summaryItem and L["Party kills observed for %s: %d"]:format(summaryItem, entry.partyKills)
 			or L["Party kills observed: %d"]:format(entry.partyKills)
 		tip:AddLine(count, 1, 1, 1, true)
 	end
-	if entry.samples == 0 then return end
+	if yield then
+		tip:AddLine(L["Your loot: %d items / %d party kills (%.2f per kill)"]:format(yield.items, yield.kills, yield.items / yield.kills), 1, 1, 1, true)
+	end
+	if entry.samples == 0 then
+		if yield then plot(tip, entry, chartInfo.dropGoal.item) end
+		return
+	end
 	-- Pool successful corpses across the objective. Stack quantities are
 	-- already tracked separately for the chart.
 	local hits = 0

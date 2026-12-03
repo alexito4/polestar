@@ -104,9 +104,11 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 }
 
 #[test]
-fn the_tooltip_counts_party_kills_before_any_personal_loot_is_confirmed() {
+fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
 	let out = run(&format!(
 		r#"{LOOT}
+		LOOT_ITEM_SELF = "You receive loot: %s."
+		LOOT_ITEM_SELF_MULTIPLE = "You receive %2$dx %1$s."
 		list(true)
 		grouped = true
 		local player, ally = 'Player-0-1', 'Player-0-2'
@@ -117,7 +119,13 @@ fn the_tooltip_counts_party_kills_before_any_personal_loot_is_confirmed() {
 		local function hover()
 			chart = nil
 			row:GetScript('OnEnter')(row)
-			emit({{ table.concat(GameTooltip.lines, '\n'), rate(row), chart ~= nil }})
+			local flat = false
+			if chart then
+				for _, region in ipairs({{ chart:GetRegions() }}) do
+					if region:IsShown() and region:GetHeight() == 1 and region:GetWidth() >= 150 then flat = true end
+				end
+			end
+			emit({{ table.concat(GameTooltip.lines, '\n'), rate(row), chart ~= nil, flat }})
 			row:GetScript('OnLeave')(row)
 		end
 		stub.fire('UNIT_DIED', a)
@@ -127,6 +135,12 @@ fn the_tooltip_counts_party_kills_before_any_personal_loot_is_confirmed() {
 		stub.fire('UNIT_DIED', b)
 		stub.fire('UNIT_DIED', mob(257, 3))
 		stub.fire('PARTY_KILL', ally, mob(6, 4))
+		local link = "|Hitem:950:0|h[Candle]|h"
+		stub.fire('CHAT_MSG_LOOT', "Ally receives loot: " .. link .. ".")
+		stub.fire('CHAT_MSG_LOOT', "You receive loot: |Hitem:951:0|h[Other]|h.")
+		hover()
+		stub.fire('CHAT_MSG_LOOT', "You receive 2x " .. link .. ".")
+		stub.fire('CHAT_MSG_LOOT', "You receive loot: " .. link .. ".")
 		hover()
 		rights[a] = 'mine'
 		sample({{ item(951, a) }}, false)
@@ -134,15 +148,18 @@ fn the_tooltip_counts_party_kills_before_any_personal_loot_is_confirmed() {
 	"#
 	));
 	let before = out[0][0].as_str().unwrap();
-	assert!(before.contains("Party kills observed: 2"), "{before}");
+	assert!(before.contains("Your loot: 0 items / 2 party kills (0.00 per kill)"), "{before}");
 	assert!(!before.contains("Observed (all mobs)"), "{before}");
 	assert_eq!(out[0][1], "");
-	assert_eq!(out[0][2], false);
-	let after = out[1][0].as_str().unwrap();
-	assert!(after.contains("Party kills observed: 2"), "{after}");
+	assert_eq!(out[0][2], true);
+	assert_eq!(out[0][3], true, "zero items draws a flat line");
+	let receipts = out[1][0].as_str().unwrap();
+	assert!(receipts.contains("Your loot: 3 items / 2 party kills (1.50 per kill)"), "{receipts}");
+	let after = out[2][0].as_str().unwrap();
+	assert!(after.contains("Your loot: 3 items / 2 party kills (1.50 per kill)"), "{after}");
 	assert!(after.contains("Observed (all mobs): 0% (0/1)"), "{after}");
-	assert_eq!(out[1][1], "0% (0/1)");
-	assert_eq!(out[1][2], true);
+	assert_eq!(out[2][1], "0% (0/1)");
+	assert_eq!(out[2][2], true);
 }
 
 #[test]
