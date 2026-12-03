@@ -1,6 +1,6 @@
 -- Personal observations for the Target List's current collect goals. A
--- sample is a corpse in a complete, attributable loot window, not a kill.
--- Loot without a readable source or with uncertain personal rights is unknown.
+-- sample is a corpse in a complete, attributable loot window. Party kills
+-- have their own count; loot with uncertain personal rights stays unknown.
 local _, ns = ...
 local QoL, C, L = ns.QoL, ns.Compat, ns.L
 local Drops = { revision = 0 }
@@ -34,11 +34,15 @@ end
 
 local function rememberDeath(_, guid)
 	guid = C.Readable(guid)
-	if not targets or not npcOf(guid) or deaths[guid] then return end
+	if not targets or not npcOf(guid) then return nil end
+	local death = deaths[guid]
+	if death then return death end
 	cursor = cursor % CORPSES + 1
 	local old = corpses[cursor]
 	if old then deaths[old] = nil end
-	corpses[cursor], deaths[guid] = guid, { at = GetTime(), solo = soloNow(), clearEpoch = clearEpoch }
+	death = { at = GetTime(), solo = soloNow(), clearEpoch = clearEpoch }
+	corpses[cursor], deaths[guid] = guid, death
+	return death
 end
 
 local LOOT_CAST = { [921] = true, [8613] = true, [8617] = true, [8618] = true, [10768] = true }
@@ -255,7 +259,20 @@ local function opened(_, autoLoot, fromItem)
 end
 
 local function partyKill(event, _, guid)
-	rememberDeath(event, guid)
+	guid = C.Readable(guid)
+	local death = rememberDeath(event, guid)
+	if not death or death.partyCounted or not (IsInGroup and C.Readable(IsInGroup()) == true) then return end
+	death.partyCounted = true
+	local npc, counted = npcOf(guid), {}
+	for _, info in pairs(targets) do
+		if info.npc == npc and info.dropGoal then
+			local entry = stats(info, true)
+			if not counted[entry] then
+				entry.partyKills = (entry.partyKills or 0) + 1
+				counted[entry] = true
+			end
+		end
+	end
 end
 
 local events = {
@@ -464,12 +481,13 @@ function Drops.Tooltip(tip, info, names, infos)
 	local summaryItem
 	if names and #names > 1 then
 		for _, name in ipairs(names) do
-			local rate = tooltipRate(infos[name])
-			if rate then
-				tip:AddDoubleLine(name, rate)
-				if not entry then
-					chartInfo = infos[name]
-					entry, summaryItem = stats(chartInfo), chartInfo.item
+			local target = infos[name]
+			local rate = tooltipRate(target)
+			if rate then tip:AddDoubleLine(name, rate) end
+			if not entry or entry.samples == 0 then
+				local candidate = stats(target)
+				if candidate and (not entry or candidate.samples > 0) then
+					chartInfo, entry, summaryItem = target, candidate, target.item
 				end
 			end
 		end
@@ -478,6 +496,12 @@ function Drops.Tooltip(tip, info, names, infos)
 		if rate then tip:AddLine(L["Observed (this mob): %s"]:format(rate), 1, 1, 1, true) end
 	end
 	if not entry then return end
+	if entry.partyKills then
+		local count = summaryItem and L["Party kills observed for %s: %d"]:format(summaryItem, entry.partyKills)
+			or L["Party kills observed: %d"]:format(entry.partyKills)
+		tip:AddLine(count, 1, 1, 1, true)
+	end
+	if entry.samples == 0 then return end
 	-- Pool successful corpses across the objective. Stack quantities are
 	-- already tracked separately for the chart.
 	local hits = 0

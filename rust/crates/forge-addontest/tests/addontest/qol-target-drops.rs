@@ -104,6 +104,48 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 }
 
 #[test]
+fn the_tooltip_counts_party_kills_before_any_personal_loot_is_confirmed() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		grouped = true
+		local player, ally = 'Player-0-1', 'Player-0-2'
+		local a, b = mob(257, 1), mob(80, 2)
+		local row = B.rows[1]
+		local chart
+		GameTooltip_InsertFrame = function(_, frame) chart = frame end
+		local function hover()
+			chart = nil
+			row:GetScript('OnEnter')(row)
+			emit({{ table.concat(GameTooltip.lines, '\n'), rate(row), chart ~= nil }})
+			row:GetScript('OnLeave')(row)
+		end
+		stub.fire('UNIT_DIED', a)
+		stub.fire('PARTY_KILL', ally, a)
+		stub.fire('PARTY_KILL', ally, a)
+		stub.fire('PARTY_KILL', player, b)
+		stub.fire('UNIT_DIED', b)
+		stub.fire('UNIT_DIED', mob(257, 3))
+		stub.fire('PARTY_KILL', ally, mob(6, 4))
+		hover()
+		rights[a] = 'mine'
+		sample({{ item(951, a) }}, false)
+		hover()
+	"#
+	));
+	let before = out[0][0].as_str().unwrap();
+	assert!(before.contains("Party kills observed: 2"), "{before}");
+	assert!(!before.contains("Observed (all mobs)"), "{before}");
+	assert_eq!(out[0][1], "");
+	assert_eq!(out[0][2], false);
+	let after = out[1][0].as_str().unwrap();
+	assert!(after.contains("Party kills observed: 2"), "{after}");
+	assert!(after.contains("Observed (all mobs): 0% (0/1)"), "{after}");
+	assert_eq!(out[1][1], "0% (0/1)");
+	assert_eq!(out[1][2], true);
+}
+
+#[test]
 fn reopening_a_partial_window_cannot_turn_missing_loot_into_a_miss() {
 	let out = run(&format!(
 		r#"{LOOT}
