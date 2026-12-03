@@ -1060,7 +1060,7 @@ end
 
 -- Hover (border, skin, opacity, tooltip), drag and press handling shared by
 -- the buttons and the target list's rows and mark.
-local function wire(b, onEnter)
+local function wire(b, onEnter, ownTip)
 	b:SetScript("OnEnter", function(self)
 		self.psHover = true
 		-- The game's Quick Keybind Mode takes the hover (QoL/QuickBind.lua).
@@ -1069,7 +1069,9 @@ local function wire(b, onEnter)
 		if self.psKind then skinHook(self) end
 		applyAlpha(self)
 		hoverStart(self)
-		if GameTooltip and onEnter then
+		if ownTip then
+			onEnter(self)
+		elseif GameTooltip and onEnter then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 			onEnter(self, GameTooltip)
 			if ns.Theme then ns.Theme.TipDots(GameTooltip) end
@@ -1082,7 +1084,8 @@ local function wire(b, onEnter)
 		if self.psKind then skinHook(self) end
 		applyAlpha(self)
 		hoverEnd(self)
-		if GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+		if ownTip then ns.Widgets.HideTooltip(self)
+		elseif GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
 	end)
 	b:HookScript("OnMouseDown", onPress)
 	b:SetScript("OnDragStart", onDragStart)
@@ -3151,20 +3154,32 @@ do
 		placeNow()
 	end
 
-	local function rowTooltip(r, tip)
-		tip:SetText(r.applied or "")
-		local info = r.info
+	local function rowTooltip(r)
+		local lines, info = {}, r.info
 		local note = rowNote(info, true)
 		local count = countText(info)
 		if note and count then note = L["%s · %s"]:format(note, count) end
-		if note or count then tip:AddLine(note or count, 1, 1, 1) end
+		if note or count then lines[#lines + 1] = { note or count, 1, 1, 1 } end
 		if r.all and #r.all > 1 then
-			tip:AddLine(L["Folded: targets the first of %d names that is close. Left-click the Polestar mark to show them all."]:format(#r.all), 1, 1, 1, true)
+			lines[#lines + 1] = { L["Folded: targets the first of %d names that is close. Left-click the Polestar mark to show them all."]:format(#r.all), 1, 1, 1 }
 		end
-		if Buttons.PingLine() then tip:AddLine(L["Right-click: target and ping for your group."], 1, 1, 1, true) end
-		tip:AddLine(ns.Get("ui.lockHud") and L["Click to target it. Shift-drag to move."]
-			or L["Click to target it. Drag to move."], 0.6, 0.6, 0.6)
-		if Drops then Drops.Tooltip(tip, info, r.all, r.infos) end
+		if Buttons.PingLine() then lines[#lines + 1] = { L["Right-click: target and ping for your group."], 1, 1, 1 } end
+		lines[#lines + 1] = { ns.Get("ui.lockHud") and L["Click to target it. Shift-drag to move."]
+			or L["Click to target it. Drag to move."], 0.6, 0.6, 0.6 }
+		local W = ns.Widgets
+		local content = Drops and Drops.Tooltip(lines, info, r.all, r.infos)
+		if content then
+			-- A chart is part of the measured Polestar tooltip, outside the
+			-- game's shared tooltip and its inserted-frame layout.
+			if GameTooltip and GameTooltip:GetOwner() == r then GameTooltip:Hide() end
+			W.Tip(r, r.applied, lines, nil, { beside = true, content = content })
+		elseif GameTooltip then
+			GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+			GameTooltip:SetText(r.applied or "")
+			W.TooltipLines(GameTooltip, lines)
+			ns.Theme.TipDots(GameTooltip)
+			GameTooltip:Show()
+		end
 	end
 
 	-- A row's face: ground, the green wash and its flash, the crosshair, the
@@ -3388,7 +3403,7 @@ do
 		r:Raise()
 		local T = Theme()
 		if T and T.OnChanged then T.OnChanged(function() if not (T.LiveHidden and T.LiveHidden(r)) then paintLook(r) end end) end
-		wire(r, rowTooltip)
+		wire(r, rowTooltip, true)
 		r:HookScript("PostClick", function(self, _, down)
 			if down or self.dragging then return end
 			-- A macro of both kinds: the mark of the kind it targeted. A press

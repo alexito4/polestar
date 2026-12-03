@@ -48,6 +48,16 @@ end
 local function rate(row)
 	return rawget(row, 'Drop') and row.Drop:IsShown() and row.Drop:GetText() or ''
 end
+local function tooltipText()
+	local tip = Polestar.Widgets.TipShown()
+	if not tip then return GameTooltip.lines end
+	local lines = { tip.title }
+	for _, line in ipairs(tip.lines) do lines[#lines + 1] = line end
+	return lines
+end
+local function tooltipChart()
+	return PolestarTip and PolestarTip:IsShown() and PolestarTip.psContent or nil
+end
 "#;
 
 #[test]
@@ -62,10 +72,8 @@ fn solo_loot_records_each_corpse_once_and_keeps_item_quantities_separate() {
 		sample({{ item(950, a, 3), item(951, a) }}, false)
 		local row = B.rows[1]
 		emit({{ rate(row), rate(B.rows[2]), row.Count:GetText() }})
-		local chart
-		GameTooltip_InsertFrame = function(_, frame) chart = frame end
 		row:GetScript('OnEnter')(row)
-		emit({{ table.concat(GameTooltip.lines, '\n'), chart ~= nil }})
+		emit({{ table.concat(tooltipText(), '\n'), tooltipChart() ~= nil }})
 	"#
 	));
 	assert_eq!(out[0], json!(["50% (1/2)", "100% (1/1)", "5/12"]));
@@ -94,7 +102,7 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 		sample({{ item(950, e) }}, false)
 		emit(rate(B.rows[1]))
 		B.rows[2]:GetScript('OnEnter')(B.rows[2])
-		emit(table.concat(GameTooltip.lines, '\n'))
+		emit(table.concat(tooltipText(), '\n'))
 	"#
 	));
 	assert_eq!(out[0], "50% (1/2)");
@@ -114,18 +122,16 @@ fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
 		local player, ally = 'Player-0-1', 'Player-0-2'
 		local a, b = mob(257, 1), mob(80, 2)
 		local row = B.rows[1]
-		local chart
-		GameTooltip_InsertFrame = function(_, frame) chart = frame end
 		local function hover()
-			chart = nil
 			row:GetScript('OnEnter')(row)
+			local chart = tooltipChart()
 			local flat = false
 			if chart then
 				for _, region in ipairs({{ chart:GetRegions() }}) do
 					if region:IsShown() and region:GetHeight() == 1 and region:GetWidth() >= 150 then flat = true end
 				end
 			end
-			emit({{ table.concat(GameTooltip.lines, '\n'), rate(row), chart ~= nil, flat }})
+			emit({{ table.concat(tooltipText(), '\n'), rate(row), chart ~= nil, flat }})
 			row:GetScript('OnLeave')(row)
 		end
 		stub.fire('UNIT_DIED', a)
@@ -160,6 +166,42 @@ fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
 	assert!(after.contains("Observed (all mobs): 0% (0/1)"), "{after}");
 	assert_eq!(out[2][1], "0% (0/1)");
 	assert_eq!(out[2][2], true);
+}
+
+#[test]
+fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		grouped = true
+		GameTooltip_InsertFrame = function() error('chart must not use the game tooltip') end
+		stub.fire('PARTY_KILL', 'Player-0-2', mob(257, 1))
+		local row = B.rows[1]
+		GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Previous target tooltip")
+		GameTooltip:Show()
+		q.combat(true)
+		row:GetScript('OnEnter')(row)
+		local chart, tip = tooltipChart(), PolestarTip
+		local _, parent, _, x, y = chart:GetPoint()
+		local fits = parent == tip and x >= 0 and x + chart:GetWidth() < tip:GetWidth()
+			and y < 0 and -y + chart:GetHeight() < tip:GetHeight()
+		for _, line in ipairs(tip.Lines) do
+			if line:IsShown() then
+				local _, _, _, x, y = line:GetPoint()
+				fits = fits and x + line:GetWidth() < tip:GetWidth() and -y + line:GetStringHeight() < -select(5, chart:GetPoint())
+			end
+		end
+		local source = tip.psOwner == row and not GameTooltip:IsShown()
+		row:GetScript('OnLeave')(row)
+		local hidden = not tip:IsShown()
+		q.combat(false)
+		set('targetDropStats', false)
+		row:GetScript('OnEnter')(row)
+		emit({{ fits, source, hidden, GameTooltip:GetOwner() == row and GameTooltip:IsShown(), not tip:IsShown() }})
+	"#
+	));
+	assert_eq!(out[0], json!([true, true, true, true, true]));
 }
 
 #[test]
@@ -269,10 +311,9 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 			emit({{ style, rate(row), row.Count:GetText(), left == row:GetAttribute('macrotext'), right == row:GetAttribute('macrotext2') }})
 		end
 		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
-		local chart
-		GameTooltip_InsertFrame = function(_, frame) chart = frame end
 		row:GetScript('OnEnter')(row)
-		local tip = table.concat(GameTooltip.lines, '\n')
+		local chart = tooltipChart()
+		local tip = table.concat(tooltipText(), '\n')
 		local flat
 		for _, region in ipairs({{ chart:GetRegions() }}) do
 			local _, _, _, _, y = region:GetPoint()
@@ -280,9 +321,9 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 		end
 		emit({{ rate(row), row.Count:GetText(), tip, flat == true }})
 		set('targetDropStats', false)
-		chart = nil
+		row:GetScript('OnLeave')(row)
 		row:GetScript('OnEnter')(row)
-		emit({{ rate(row), chart == nil }})
+		emit({{ rate(row), tooltipChart() == nil }})
 	"#
 	));
 	assert_eq!(out[0], json!(["slim", "0% (0/1)", "5/12", true, true]));
@@ -297,7 +338,7 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 	assert_eq!(out[5][0], "");
 	assert_eq!(out[5][1], "5/12");
 	let tip = out[5][2].as_str().unwrap();
-	assert!(tip.contains("Kobold Worker | 0% (0/1)") && tip.contains("Kobold Laborer | 50% (1/2)"));
+	assert!(tip.contains("Kobold Worker  0% (0/1)") && tip.contains("Kobold Laborer  50% (1/2)"));
 	assert!(tip.contains("Observed (all mobs): 33% (1/3)"));
 	assert_eq!(out[5][3], true, "the chart contains a plateau between observations");
 	assert_eq!(out[6], json!(["", true]));
@@ -329,11 +370,11 @@ fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_t
 		worker:GetScript('OnEnter')(worker)
 		local ok = '|c' .. Polestar.Theme.Hex('success') .. '50% (1/2)|r'
 		local bad = '|c' .. Polestar.Theme.Hex('danger') .. '0% (0/1)|r'
-		emit({{ GameTooltip.lines[2], table.concat(GameTooltip.lines, '\n'):find(ok, 1, true) ~= nil }})
+		emit({{ tooltipText()[2], table.concat(tooltipText(), '\n'):find(ok, 1, true) ~= nil }})
 		worker:GetScript('OnLeave')(worker)
 		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
 		worker:GetScript('OnEnter')(worker)
-		local tip = table.concat(GameTooltip.lines, '\n')
+		local tip = table.concat(tooltipText(), '\n')
 		emit({{ tip:find(ok, 1, true) ~= nil, tip:find(bad, 1, true) ~= nil,
 			tip:find('Observed (all mobs): 33% (1/3)', 1, true) ~= nil }})
 		worker:GetScript('OnLeave')(worker)
@@ -368,11 +409,10 @@ fn tooltip_charts_compare_recent_loot_to_its_mob_mix_and_show_miss_streaks() {
 			if npc == 257 then return 20 end
 			if not missing then return 60 end
 		end
-		local charts
-		GameTooltip_InsertFrame = function(_, frame) charts = frame end
 		local row = B.rows[1]
 		local function hover()
 			row:GetScript('OnEnter')(row)
+			local charts = tooltipChart()
 			local rendered, hits, misses, dots = {{}}, 0, 0, 0
 			for _, region in ipairs({{ charts:GetRegions() }}) do
 				if region:IsShown() and region:GetObjectType() == 'FontString' then

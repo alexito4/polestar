@@ -477,20 +477,21 @@ local function plotHistory(i, series, base)
 	return i
 end
 
-local function placeLabel(label, text, y)
+local function placeLabel(label, text, y, width)
 	ns.Theme.Font(label, "small")
 	label:SetTextColor(ns.Theme.Color("text"))
 	label:ClearAllPoints()
 	label:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 0, y)
 	label:SetText(text)
+	label:SetWordWrap(true)
+	label:SetWidth(math.max(1, math.min(width, label:GetUnboundedStringWidth())))
 	label:Show()
 	return label:GetStringHeight()
 end
 
-local function plot(tip, entry, item)
-	if not GameTooltip_InsertFrame then return end
+local function plot(parent, maxWidth, entry, item)
 	if not chart then
-		chart = ns.CreateFrameUnder("Frame", nil, tip)
+		chart = CreateFrame("Frame", nil, parent)
 		chart:EnableMouse(false)
 		lootLabel = chart:CreateFontString(nil, "OVERLAY")
 		historyLabel = chart:CreateFontString(nil, "OVERLAY")
@@ -501,8 +502,8 @@ local function plot(tip, entry, item)
 	if yield then
 		if not partyLabel then partyLabel = chart:CreateFontString(nil, "OVERLAY") end
 		local labelY = HEIGHT + 6
-		height = labelY + placeLabel(partyLabel, L["Your items by party kill"], labelY)
-		width = math.max(width, partyLabel:GetStringWidth())
+		height = labelY + placeLabel(partyLabel, L["Your items by party kill"], labelY, maxWidth)
+		width = math.max(width, partyLabel:GetWidth())
 		nextSegment = plotCumulative(nextSegment, 0, yield.history, yield.items, yield.before, yield.history[1][1] - 1)
 	elseif partyLabel then
 		partyLabel:Hide()
@@ -510,15 +511,15 @@ local function plot(tip, entry, item)
 	if entry.samples > 0 then
 		local series, hits, expected, longest = lootSeries(entry, item)
 		local historyY = height + 13
-		local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY)
+		local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY, maxWidth)
 		local lootY = historyY + historyH + 2
 		local label = expected and L["Loots with drops: %d observed · %.1f expected"]:format(hits, expected)
 			or L["Loots with drops: %d observed"]:format(hits)
 		local labelY = lootY + HEIGHT + 6
-		local labelH = placeLabel(lootLabel, label, labelY)
+		local labelH = placeLabel(lootLabel, label, labelY, maxWidth)
 		local timeY = labelY + labelH + 4
 		height = timeY + HEIGHT
-		width = math.max(width, lootLabel:GetStringWidth(), historyLabel:GetStringWidth())
+		width = math.max(width, lootLabel:GetWidth(), historyLabel:GetWidth())
 		nextSegment = plotCumulative(nextSegment, timeY, entry.history, entry.total, entry.before, entry.history[1][1])
 		nextSegment = plotLoot(nextSegment, lootY, series, hits, expected)
 		nextSegment = plotHistory(nextSegment, series, historyY - 13)
@@ -528,10 +529,10 @@ local function plot(tip, entry, item)
 	end
 	chart:SetSize(width, height + 4)
 	for i = nextSegment, #segments do segments[i]:Hide() end
-	GameTooltip_InsertFrame(tip, chart)
+	return chart
 end
 
-function Drops.Tooltip(tip, info, names, infos)
+function Drops.Tooltip(lines, info, names, infos)
 	if not QoL.On("targetDropStats") then return end
 	local chartInfo = info
 	local entry = stats(chartInfo)
@@ -540,7 +541,7 @@ function Drops.Tooltip(tip, info, names, infos)
 		for _, name in ipairs(names) do
 			local target = infos[name]
 			local rate = tooltipRate(target)
-			if rate then tip:AddDoubleLine(name, rate) end
+			if rate then lines[#lines + 1] = { left = name, right = rate } end
 			if not entry or entry.samples == 0 then
 				local candidate = stats(target)
 				if candidate and (not entry or candidate.samples > 0) then
@@ -550,22 +551,20 @@ function Drops.Tooltip(tip, info, names, infos)
 		end
 	else
 		local rate = tooltipRate(info)
-		if rate then tip:AddLine(L["Observed (this mob): %s"]:format(rate), 1, 1, 1, true) end
+		if rate then lines[#lines + 1] = L["Observed (this mob): %s"]:format(rate) end
 	end
 	if not entry then return end
 	local yield = entry.partyYield
 	if entry.partyKills and (not yield or entry.partyKills ~= yield.kills) then
 		local count = summaryItem and L["Party kills observed for %s: %d"]:format(summaryItem, entry.partyKills)
 			or L["Party kills observed: %d"]:format(entry.partyKills)
-		tip:AddLine(count, 1, 1, 1, true)
+		lines[#lines + 1] = count
 	end
 	if yield then
-		tip:AddLine(L["Your loot: %d items / %d party kills (%.2f per kill)"]:format(yield.items, yield.kills, yield.items / yield.kills), 1, 1, 1, true)
+		lines[#lines + 1] = L["Your loot: %d items / %d party kills (%.2f per kill)"]:format(yield.items, yield.kills, yield.items / yield.kills)
 	end
-	if entry.samples == 0 then
-		if yield then plot(tip, entry, chartInfo.dropGoal.item) end
-		return
-	end
+	local function content(parent, width) return plot(parent, width, entry, chartInfo.dropGoal.item) end
+	if entry.samples == 0 then return yield and content or nil end
 	-- Pool successful corpses across the objective. Stack quantities are
 	-- already tracked separately for the chart.
 	local hits = 0
@@ -573,9 +572,9 @@ function Drops.Tooltip(tip, info, names, infos)
 	local overall = rateText(hits, entry.samples)
 	local summary = summaryItem and L["Observed for %s (all mobs): %s"]:format(summaryItem, overall)
 		or L["Observed (all mobs): %s"]:format(overall)
-	tip:AddLine(summary, 1, 1, 1, true)
+	lines[#lines + 1] = summary
 	local history = entry.history
 	local span = history[#history][1] - history[1][1]
-	tip:AddLine(L["Cumulative drops · %d items · %d s"]:format(entry.total, span), 1, 1, 1, true)
-	plot(tip, entry, chartInfo.dropGoal.item)
+	lines[#lines + 1] = L["Cumulative drops · %d items · %d s"]:format(entry.total, span)
+	return content
 end
