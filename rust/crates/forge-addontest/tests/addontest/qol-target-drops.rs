@@ -164,6 +164,7 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	let before = out[1][0].as_str().unwrap();
 	assert!(!before.contains("Kills observed:"), "{before}");
 	assert!(before.contains("Your run (all mobs): 0% (0/3)"), "{before}");
+	assert!(!before.contains("Next drop:"), "{before}");
 	assert!(!before.contains("Confirmed (all mobs)"), "{before}");
 	assert_eq!(out[1][1], "");
 	assert_eq!(out[1][2], true);
@@ -171,9 +172,11 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	let receipts = out[2][0].as_str().unwrap();
 	assert!(receipts.contains("Items collected: 3"), "{receipts}");
 	assert!(receipts.contains("Your run (all mobs): 33% (1/3)"), "{receipts}");
+	assert!(receipts.contains("Next drop: ~3 more kills on average"), "{receipts}");
 	let after = out[3][0].as_str().unwrap();
 	assert!(after.contains("Confirmed (all mobs): 0% (0/1)"), "{after}");
 	assert!(after.contains("Your run (all mobs): 25% (1/4)"), "{after}");
+	assert!(after.contains("Next drop: ~4 more kills on average"), "{after}");
 	assert_eq!(out[3][1], "0% (0/1)");
 	assert_eq!(out[3][2], true);
 }
@@ -196,16 +199,19 @@ fn run_rate_uses_retained_kills_and_the_prior_cumulative_total() {
 	));
 	let tip = out[0].as_str().unwrap();
 	assert!(tip.contains("Recent run (all mobs): 2% (1/48)"), "{tip}");
+	assert!(tip.contains("Next drop: ~48 more kills on average"), "{tip}");
 }
 
 #[test]
 fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
 	let out = run(&format!(
 		r#"{LOOT}
+		LOOT_ITEM_SELF = "You receive loot: %s."
 		list(true)
 		grouped = true
 		GameTooltip_InsertFrame = function() error('chart must not use the game tooltip') end
 		stub.fire('PARTY_KILL', 'Player-0-2', mob(257, 1))
+		stub.fire('CHAT_MSG_LOOT', "You receive loot: |Hitem:950:0|h[Candle]|h.")
 		local row = B.rows[1]
 		GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 		GameTooltip:SetText("Previous target tooltip")
@@ -213,6 +219,7 @@ fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
 		q.combat(true)
 		row:GetScript('OnEnter')(row)
 		local chart, tip = tooltipChart(), PolestarTip
+		local estimate = table.concat(tooltipText(), '\n'):find('Next drop: ~1 more kill on average', 1, true) ~= nil
 		local _, parent, _, x, y = chart:GetPoint()
 		local fits = parent == tip and x >= 0 and x + chart:GetWidth() < tip:GetWidth()
 			and y < 0 and -y + chart:GetHeight() < tip:GetHeight()
@@ -228,10 +235,10 @@ fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
 		q.combat(false)
 		set('targetDropStats', false)
 		row:GetScript('OnEnter')(row)
-		emit({{ fits, source, hidden, GameTooltip:GetOwner() == row and GameTooltip:IsShown(), not tip:IsShown() }})
+		emit({{ fits, estimate, source, hidden, GameTooltip:GetOwner() == row and GameTooltip:IsShown(), not tip:IsShown() }})
 	"#
 	));
-	assert_eq!(out[0], json!([true, true, true, true, true]));
+	assert_eq!(out[0], json!([true, true, true, true, true, true]));
 }
 
 #[test]
