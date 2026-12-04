@@ -1149,12 +1149,19 @@ local function foreverDoubleClick(self) rowDoubleClick(self:GetParent()) end
 -- cursor around it.
 local FOREVER_W, FOREVER_H, FOREVER_BOX = 16, 8, 18
 
+local function listRow()
+	local r = CreateFrame("Button", nil, win.Body)
+	r:SetHeight(ROW_H)
+	W.Hover(r)
+	r.Title = W.Text(r, "body", "text")
+	r.Title:SetPoint("LEFT", r, "LEFT", TEXT_X, 0)
+	return r
+end
+
 local function guideRow(i)
 	local r = rowPool[i]
 	if r then return r end
-	r = CreateFrame("Button", nil, win.Body)
-	r:SetHeight(ROW_H)
-	W.Hover(r)
+	r = listRow()
 	r.Selected = r:CreateTexture(nil, "BACKGROUND")
 	r.Selected:SetTexture(Theme.Media("white"))
 	r.Selected:SetAllPoints(r)
@@ -1179,7 +1186,6 @@ local function guideRow(i)
 	r.Rule:SetPoint("TOPLEFT", r, "TOPLEFT", TEXT_X, 0)
 	r.Rule:SetPoint("TOPRIGHT", r, "TOPRIGHT", -TEXT_X, 0)
 	r.Rule:Hide()
-	r.Title = W.Text(r, "body", "text")
 	r.Range = W.Text(r, "body", "textMuted")
 	r.Range:SetPoint("LEFT", r.Title, "RIGHT", 5, 0)
 	-- A guide in one of Forever's new zones: the Forever mark after the
@@ -2448,6 +2454,7 @@ end
 -- with none for this character stays, faded by ShellNav).
 local function navItems(counts, total)
 	local exists, packs, seen = {}, {}, {}
+	if ns.Handins then exists.Lookup = true end
 	local player = playerInfo()
 	-- Another side's guide (an old saved tab's) makes no category or pack.
 	for _, g in ipairs(ns.Guides and ns.Guides.List and ns.Guides.List() or {}) do
@@ -2472,7 +2479,9 @@ local function navItems(counts, total)
 	end
 	table.sort(extra)
 	for _, c in ipairs(extra) do
-		items[#items + 1] = { key = c, label = L[c], icon = CATEGORY_ICON[c] or "compact", count = counts[c] or 0 }
+		local count = counts[c] or 0
+		if c == "Lookup" and ns.Handins and count == 0 then count = nil end
+		items[#items + 1] = { key = c, label = L[c], icon = CATEGORY_ICON[c] or "compact", count = count }
 	end
 	items[#items + 1] = { key = "Favorites", label = L["Favourites"], icon = CATEGORY_ICON.Favorites, count = counts.Favorites or 0 }
 	-- Community guides: one entry per shown pack with guides, "<title> · <author>",
@@ -2789,7 +2798,7 @@ local function render()
 		local r = packOfKey(category)
 		local own = r and ns.Guides.OWN_EXTRA and ns.Guides.OWN_EXTRA[r.id]
 		if own or not (r and r.status == "on" and (r.guideCount or 0) > 0) then category = "All" end
-	elseif category ~= "All" and category ~= "Favorites" then
+	elseif category ~= "All" and category ~= "Favorites" and not (category == "Lookup" and ns.Handins) then
 		local shown = false
 		for _, g in ipairs(ns.Guides and ns.Guides.List and ns.Guides.List() or {}) do
 			if not packOf(g) and categoryOf(g) == category then
@@ -2800,6 +2809,7 @@ local function render()
 		if not shown then category = "All" end
 	end
 	local entries, n, counts = P.Entries(query, view == "browse" and category or "All")
+	local zoneHandins = view == "browse" and category == "Lookup" and query == "" and ns.Handins ~= nil
 	local total = 0
 	for c, k in pairs(counts) do if c ~= "Favorites" then total = total + k end end
 	W.ShellNav(win, navItems(counts, total), view == "browse" and category or nil, function(key)
@@ -2822,7 +2832,8 @@ local function render()
 			subtitle = n == 1 and string.format(L["1 result for \226\128\156%s\226\128\157"], query)
 				or string.format(L["%d results for \226\128\156%s\226\128\157"], n, query)
 		else
-			local parts = { n == 1 and L["1 guide"] or string.format(L["%d guides"], n) }
+			local parts = {}
+			if n > 0 or not zoneHandins then parts[1] = n == 1 and L["1 guide"] or string.format(L["%d guides"], n) end
 			local mine = UI.PlayerFaction()
 			if mine then table.insert(parts, 1, ns.FactionName(mine)) end
 			local open = tabs and #tabs or 0
@@ -2897,7 +2908,17 @@ local function render()
 		y = y + ROW_H
 		visibleIds[#visibleIds + 1] = g.id
 	end
+	local function zoneRow()
+		local r = win.ZoneHandins
+		r:ClearAllPoints()
+		r:SetPoint("TOPLEFT", win.Body, "TOPLEFT", ROW_X, -y)
+		r:SetWidth(width)
+		r.Title:SetWidth(width - TEXT_X * 2)
+		r:Show()
+		y = y + ROW_H
+	end
 	local empty, turnOn
+	win.ZoneHandins:Hide()
 	-- The last search's Codex matches go away first; a browse with a query
 	-- draws them again below.
 	if UI.HideLookupRows then UI.HideLookupRows(win.Body) end
@@ -2905,6 +2926,11 @@ local function render()
 		-- A search lists every match: no folder folds then.
 		local folds = query == ""
 		local lastFolder = false
+		if zoneHandins and (not entries[1] or entries[1].id ~= "Lookup") then
+			folder(L["Lookup"])
+			zoneRow()
+			lastFolder = true
+		end
 		-- Play next above the list, and its band marked while folded.
 		local sugFolder
 		if playNext then
@@ -2917,6 +2943,7 @@ local function render()
 			if e.kind == "folder" then
 				if lastFolder then y = y + 10 end
 				folder(e.text, e.count, folds and e.id or nil, e == sugFolder and folds and P.IsCollapsed(e.id))
+				if zoneHandins and e.id == "Lookup" and not P.IsCollapsed(e.id) then zoneRow() end
 				lastFolder = true
 			elseif not (folds and P.IsCollapsed(e.folder.id)) then
 				row(e.guide, tabNote(e.guide.id), e.title)
@@ -2932,7 +2959,7 @@ local function render()
 					n == 1 and L["1 guide"] or string.format(L["%d guides"], n), codex, query))
 			end
 		end
-		if n == 0 and not (query ~= "" and UI.LookupCount and UI.LookupCount() > 0) then
+		if n == 0 and not zoneHandins and not (query ~= "" and UI.LookupCount and UI.LookupCount() > 0) then
 			if #(ns.Guides and ns.Guides.List and ns.Guides.List() or {}) == 0 then
 				local Pk = UI.Packs
 				if Pk and Pk.OwnGuidesOff() then
@@ -3187,6 +3214,13 @@ local function build()
 		if UI.Packs then UI.Packs.TurnOnOwnGuides() end
 	end, { primary = true })
 	win.TurnOn:Hide()
+	win.ZoneHandins = listRow()
+	win.ZoneHandins.Title:SetText(L["Hand in quests in this zone"])
+	win.ZoneHandins.psPadLabel = L["Hand in quests in this zone"]
+	win.ZoneHandins:SetScript("OnClick", function()
+		if ns.Handins.StartZone() then win:Hide() end
+	end)
+	win.ZoneHandins:Hide()
 	-- Home's "Show all N" / "Show fewer" on the Other tabs label.
 	win.CardsMore = W.Button(win.Body, "", function()
 		allCards = not allCards

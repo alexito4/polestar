@@ -17,6 +17,9 @@ mod readiness;
 #[path = "handins-loading.rs"]
 mod loading;
 
+#[path = "handins-zone.rs"]
+mod zone;
+
 fn codex() -> Value {
 	let mut c = fixture("lookup.json");
 	c["quests"] = json!({});
@@ -97,13 +100,21 @@ fn run(before: &str, saved: Option<String>, script: &str) -> Value {
 }
 
 fn run_with(data: &Value, before: &str, saved: Option<String>, script: &str) -> Value {
+	run_scenario(data, before, saved, script, false)
+}
+
+fn run_scenario(data: &Value, before: &str, saved: Option<String>, script: &str, ui: bool) -> Value {
 	let pack = write_codex_pack(data, &CodexOpts::default());
 	let names: serde_json::Map<String, Value> = data["quests"].as_object().unwrap().iter().map(|(id, q)| (id.clone(), q["title"].clone())).collect();
 	let names = lua_value(&Value::Object(names));
+	let mut files = vec!["Core/Core.xml", "Lookup/Lookup.xml", "Dungeons/Dungeons.xml"];
+	if ui {
+		files.extend(["Theme/Theme.xml", "UI/UI.xml"]);
+	}
 	emitted(&RunAddon {
 		stubs: vec!["stub_world.lua"],
 		before: format!("{}\n{WORLD}\nfor q,title in pairs({names}) do w.titles[tonumber(q)] = title end\n{before}", pack.stub_lua),
-		addons: vec![Addon::files("Polestar", &["Core/Core.xml", "Lookup/Lookup.xml", "Dungeons/Dungeons.xml"])],
+		addons: vec![Addon::files("Polestar", &files)],
 		saved: saved.map(|s| ("Polestar".into(), s)).into_iter().collect(),
 		login: true,
 		script: format!("{HELPERS}\n{script}"),
@@ -299,22 +310,25 @@ emit({before=before, after=tabIds(), ids=ids(Polestar.Guides.Get('lookup/carried
 }
 
 #[test]
-fn six_existing_tabs_are_preserved_when_start_cannot_open_a_route() {
+fn both_hand_in_routes_can_open_beyond_six_tabs() {
 	let out = run(
 		"w.onQuest(7101, {})",
 		None,
 		r#"
 for i=1,6 do openOther('test/' .. i) end
-local before, active = tabIds(), E.GetGuide().id
-local id, why = H.Start(); settle()
-emit({before=before, after=tabIds(), id=id or false, why=why, active=E.GetGuide().id, prior=active})
+local before = tabIds()
+local all = H.Start(); settle()
+local zone = H.StartZone(); settle()
+emit({before=before, after=tabIds(), all=all, zone=zone, active=E.GetGuide().id})
 "#,
 	);
-	assert_eq!(out["id"], false);
-	assert_eq!(out["why"], "tabs");
-	assert_eq!(out["before"], out["after"]);
-	assert_eq!(out["before"].as_array().unwrap().len(), 6);
-	assert_eq!(out["active"], out["prior"]);
+	assert_eq!(out["all"], ID);
+	assert_eq!(out["zone"], "lookup/carried/9001");
+	assert_eq!(out["active"], out["zone"]);
+	let mut expected = out["before"].as_array().unwrap().clone();
+	assert_eq!(expected.len(), 6);
+	expected.extend([out["all"].clone(), out["zone"].clone()]);
+	assert_eq!(out["after"], json!(expected));
 }
 
 #[test]
