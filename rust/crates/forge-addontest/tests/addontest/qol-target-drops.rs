@@ -112,13 +112,12 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 }
 
 #[test]
-fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
+fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	let out = run(&format!(
 		r#"{LOOT}
 		LOOT_ITEM_SELF = "You receive loot: %s."
 		LOOT_ITEM_SELF_MULTIPLE = "You receive %2$dx %1$s."
 		list(true)
-		grouped = true
 		local player, ally = 'Player-0-1', 'Player-0-2'
 		local a, b = mob(257, 1), mob(80, 2)
 		local row = B.rows[1]
@@ -134,6 +133,9 @@ fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
 			emit({{ table.concat(tooltipText(), '\n'), rate(row), chart ~= nil, flat }})
 			row:GetScript('OnLeave')(row)
 		end
+		stub.fire('PARTY_KILL', player, mob(257, 5))
+		hover()
+		grouped = true
 		stub.fire('UNIT_DIED', a)
 		stub.fire('PARTY_KILL', ally, a)
 		stub.fire('PARTY_KILL', ally, a)
@@ -148,24 +150,30 @@ fn party_yield_shows_a_flat_chart_at_zero_and_counts_only_personal_receipts() {
 		stub.fire('CHAT_MSG_LOOT', "You receive 2x " .. link .. ".")
 		stub.fire('CHAT_MSG_LOOT', "You receive loot: " .. link .. ".")
 		hover()
+		grouped = false
+		stub.fire('PARTY_KILL', player, mob(80, 6))
+		grouped = true
 		rights[a] = 'mine'
 		sample({{ item(951, a) }}, false)
 		hover()
 	"#
 	));
-	let before = out[0][0].as_str().unwrap();
-	assert!(before.contains("Your loot: 0 items / 2 party kills (0.00 per kill)"), "{before}");
-	assert!(!before.contains("Observed (all mobs)"), "{before}");
-	assert_eq!(out[0][1], "");
+	let solo = out[0][0].as_str().unwrap();
+	assert!(solo.contains("Items: 0 · Kills observed: 1 · 0.00 items/kill"), "{solo}");
 	assert_eq!(out[0][2], true);
-	assert_eq!(out[0][3], true, "zero items draws a flat line");
-	let receipts = out[1][0].as_str().unwrap();
-	assert!(receipts.contains("Your loot: 3 items / 2 party kills (1.50 per kill)"), "{receipts}");
-	let after = out[2][0].as_str().unwrap();
-	assert!(after.contains("Your loot: 3 items / 2 party kills (1.50 per kill)"), "{after}");
+	let before = out[1][0].as_str().unwrap();
+	assert!(before.contains("Items: 0 · Kills observed: 3 · 0.00 items/kill"), "{before}");
+	assert!(!before.contains("Observed (all mobs)"), "{before}");
+	assert_eq!(out[1][1], "");
+	assert_eq!(out[1][2], true);
+	assert_eq!(out[1][3], true, "zero items draws a flat line");
+	let receipts = out[2][0].as_str().unwrap();
+	assert!(receipts.contains("Items: 3 · Kills observed: 3 · 1.00 items/kill"), "{receipts}");
+	let after = out[3][0].as_str().unwrap();
+	assert!(after.contains("Items: 3 · Kills observed: 4 · 0.75 items/kill"), "{after}");
 	assert!(after.contains("Observed (all mobs): 0% (0/1)"), "{after}");
-	assert_eq!(out[2][1], "0% (0/1)");
-	assert_eq!(out[2][2], true);
+	assert_eq!(out[3][1], "0% (0/1)");
+	assert_eq!(out[3][2], true);
 }
 
 #[test]
@@ -202,6 +210,57 @@ fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
 	"#
 	));
 	assert_eq!(out[0], json!([true, true, true, true, true]));
+}
+
+#[test]
+fn solo_nearby_quest_loot_receipts_draw_collection_history_without_a_corpse_sample() {
+	let out = run(&format!(
+		r#"{LOOT}
+		LOOT_ITEM_SELF = "You receive loot: %s."
+		q.log[606] = true
+		set('targetDropStats', true)
+		local target = {{ t = 'collect', quest = 606, item = 3919, itemName = 'Mistvale Giblets',
+			status = 'active', step = 9, index = 1, progress = {{ kind = 'count', cur = 0, max = 5 }},
+			fromNpcs = {{ {{ npc = 1557, npcName = 'Elder Mistvale Gorilla' }} }} }}
+		local active = true
+		q.Engine.GetWhileHereList = function() return active and {{ target }} or {{}} end
+		q.Engine.AlongGoal = function() return target end
+		q.Engine.GetWaypoint = function() return {{ stepIndex = 9, goalIndex = 1 }} end
+		q.step({{ {{ t = 'turnin', quest = 7, npc = 197, npcName = 'Marshal McBride' }} }})
+		local row = B.rows[1]
+		local guid = mob(1557, 1)
+		stub.fire('UNIT_DIED', guid)
+		sample({{ {{ id = 3919, sources = {{}} }} }}, true)
+		local receipt = "You receive loot: |Hitem:3919:0|h[Mistvale Giblets]|h."
+		local function receive(line)
+			stub.fire('CHAT_MSG_LOOT', receipt, '', '', '', '', '', 0, 0, '', 0, line)
+		end
+		receive(17)
+		receive(17)
+		row:GetScript('OnEnter')(row)
+		local first = table.concat(tooltipText(), '\n')
+		local firstChart = tooltipChart() ~= nil
+		row:GetScript('OnLeave')(row)
+		active = false
+		Polestar.Fire('WHILE_HERE_CHANGED')
+		stub.runTimers()
+		receive(18)
+		active = true
+		Polestar.Fire('WHILE_HERE_CHANGED')
+		stub.runTimers()
+		stub.fire('PARTY_KILL', 'Player-0-1', mob(1557, 2))
+		row:GetScript('OnEnter')(row)
+		emit({{ first, firstChart, rate(row), table.concat(tooltipText(), '\n'), tooltipChart() ~= nil }})
+	"#
+	));
+	let first = out[0][0].as_str().unwrap();
+	assert!(first.contains("Items collected: 1"), "{first}");
+	assert_eq!(out[0][1], true);
+	assert_eq!(out[0][2], "", "no source means no per-mob sample");
+	let after = out[0][3].as_str().unwrap();
+	assert!(after.contains("Items collected: 2"), "{after}");
+	assert!(after.contains("Items: 2 · Kills observed: 1"), "{after}");
+	assert_eq!(out[0][4], true);
 }
 
 #[test]
@@ -432,6 +491,6 @@ fn tooltip_charts_compare_recent_loot_to_its_mob_mix_and_show_miss_streaks() {
 		emit(hover())
 	"#
 	));
-	assert_eq!(out[0], json!([["Loots with drops: 1 observed · 1.6 expected", "Drop history · longest miss streak: 2"], 1, 3, true]));
-	assert_eq!(out[1], json!([["Loots with drops: 1 observed", "Drop history · longest miss streak: 2"], 1, 3, false]));
+	assert_eq!(out[0], json!([["Loots with drops: 1 observed · 1.6 expected", "Drop history · longest miss streak: 2", "Drops over time"], 1, 3, true]));
+	assert_eq!(out[1], json!([["Loots with drops: 1 observed", "Drop history · longest miss streak: 2", "Drops over time"], 1, 3, false]));
 }

@@ -1522,7 +1522,7 @@ local function addName(n, id, special, chance)
 	if not TL.keep then return end
 	local info = TL.info[n]
 	if not info then
-		TL.info[n] = { npc = id, item = TL.item, chance = chance, progress = TL.progress, dropGoal = id and TL.dropGoal }
+		TL.info[n] = { npc = id, item = TL.item, chance = chance, progress = TL.progress, dropGoal = TL.dropGoal }
 		return
 	end
 	-- A later source of the same mob fills in what the first one lacked: a
@@ -1531,8 +1531,11 @@ local function addName(n, id, special, chance)
 	if not info.progress then info.progress = TL.progress end
 	if not info.item and TL.item then
 		info.item, info.chance = TL.item, chance
-		if id and info.npc == id then info.dropGoal = TL.dropGoal end
-	elseif not info.chance and info.item == TL.item then info.chance = chance end
+		info.dropGoal = TL.dropGoal
+	elseif info.item == TL.item then
+		if not info.chance then info.chance = chance end
+		if not info.dropGoal then info.dropGoal = TL.dropGoal end
+	end
 end
 
 -- A collect's dominant source (`fromId`) with its rank (`fromRank`: 1 elite,
