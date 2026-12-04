@@ -631,7 +631,6 @@ function Drops.Tooltip(lines, info, names, infos)
 		local samples = #yield.history
 		local label = samples < yield.kills and L["Recent run (all mobs): %s"] or L["Your run (all mobs): %s"]
 		lines[#lines + 1] = label:format(rateText(hits, samples))
-		lines[#lines + 1] = L["Items: %d · Kills observed: %d · %.2f items/kill"]:format(yield.items, yield.kills, yield.items / yield.kills)
 	end
 	local function content(parent, width) return plot(parent, width, entry, chartInfo.dropGoal.item) end
 	if entry.samples > 0 then

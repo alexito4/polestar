@@ -159,20 +159,19 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	"#
 	));
 	let solo = out[0][0].as_str().unwrap();
-	assert!(solo.contains("Items: 0 · Kills observed: 1 · 0.00 items/kill"), "{solo}");
+	assert!(solo.contains("Your run (all mobs): 0% (0/1)"), "{solo}");
 	assert_eq!(out[0][2], true);
 	let before = out[1][0].as_str().unwrap();
-	assert!(before.contains("Items: 0 · Kills observed: 3 · 0.00 items/kill"), "{before}");
+	assert!(!before.contains("Kills observed:"), "{before}");
 	assert!(before.contains("Your run (all mobs): 0% (0/3)"), "{before}");
 	assert!(!before.contains("Confirmed (all mobs)"), "{before}");
 	assert_eq!(out[1][1], "");
 	assert_eq!(out[1][2], true);
 	assert_eq!(out[1][3], true, "zero items draws a flat line");
 	let receipts = out[2][0].as_str().unwrap();
-	assert!(receipts.contains("Items: 3 · Kills observed: 3 · 1.00 items/kill"), "{receipts}");
+	assert!(receipts.contains("Items collected: 3"), "{receipts}");
 	assert!(receipts.contains("Your run (all mobs): 33% (1/3)"), "{receipts}");
 	let after = out[3][0].as_str().unwrap();
-	assert!(after.contains("Items: 3 · Kills observed: 4 · 0.75 items/kill"), "{after}");
 	assert!(after.contains("Confirmed (all mobs): 0% (0/1)"), "{after}");
 	assert!(after.contains("Your run (all mobs): 25% (1/4)"), "{after}");
 	assert_eq!(out[3][1], "0% (0/1)");
@@ -282,7 +281,6 @@ fn solo_nearby_quest_loot_receipts_draw_collection_history_without_a_corpse_samp
 	assert_eq!(out[0][2], "", "no source means no per-mob sample");
 	let after = out[0][3].as_str().unwrap();
 	assert!(after.contains("Items collected: 2"), "{after}");
-	assert!(after.contains("Items: 2 · Kills observed: 1"), "{after}");
 	assert!(after.contains("Your run (all mobs): 0% (0/1)"), "receipts preceded the first observed kill: {after}");
 	assert_eq!(out[0][4], true);
 }
