@@ -124,8 +124,8 @@ local function recordKill(guid, death)
 		if info.npc == npc and info.dropGoal then
 			local entry = stats(info, true)
 			if not counted[entry] then
-				local collected = entry.collected
-				local yield = killYield(entry) or { kills = 0, items = collected and collected.total or 0, history = {} }
+				local startingItems = entry.collected and entry.collected.total or 0
+				local yield = killYield(entry) or { kills = 0, items = startingItems, before = startingItems, history = {} }
 				entry.killYield, entry.partyYield = yield, nil
 				yield.kills = yield.kills + 1
 				appendHistory(yield, yield.kills, yield.items)
@@ -611,7 +611,7 @@ function Drops.Tooltip(lines, info, names, infos)
 		end
 	else
 		local rate = tooltipRate(info)
-		if rate then lines[#lines + 1] = L["Observed (this mob): %s"]:format(rate) end
+		if rate then lines[#lines + 1] = L["Confirmed (this mob): %s"]:format(rate) end
 	end
 	if not entry then return end
 	local yield = killYield(entry)
@@ -621,6 +621,16 @@ function Drops.Tooltip(lines, info, names, infos)
 		lines[#lines + 1] = count
 	end
 	if yield then
+		-- A rise in the same interval counts once, even when it contains
+		-- a stack or multiple receipts. Use only the retained intervals.
+		local hits, prior = 0, yield.before or 0
+		for _, point in ipairs(yield.history) do
+			if point[2] > prior then hits = hits + 1 end
+			prior = point[2]
+		end
+		local samples = #yield.history
+		local label = samples < yield.kills and L["Recent run (all mobs): %s"] or L["Your run (all mobs): %s"]
+		lines[#lines + 1] = label:format(rateText(hits, samples))
 		lines[#lines + 1] = L["Items: %d · Kills observed: %d · %.2f items/kill"]:format(yield.items, yield.kills, yield.items / yield.kills)
 	end
 	local function content(parent, width) return plot(parent, width, entry, chartInfo.dropGoal.item) end
@@ -629,8 +639,8 @@ function Drops.Tooltip(lines, info, names, infos)
 		local hits = 0
 		for _, mob in pairs(entry.mobs) do hits = hits + mob.hits end
 		local overall = rateText(hits, entry.samples)
-		local summary = summaryItem and L["Observed for %s (all mobs): %s"]:format(summaryItem, overall)
-			or L["Observed (all mobs): %s"]:format(overall)
+		local summary = summaryItem and L["Confirmed for %s (all mobs): %s"]:format(summaryItem, overall)
+			or L["Confirmed (all mobs): %s"]:format(overall)
 		lines[#lines + 1] = summary
 	end
 	local collection = entry.collected or (entry.samples > 0 and entry)

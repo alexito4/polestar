@@ -2463,6 +2463,7 @@ do
 		local c = withChance and info.chance
 		if type(c) ~= "number" or c <= 0 then return info.item end
 		local pct = c >= 10 and string.format("%d%%", math.floor(c + 0.5)) or (string.format("%.1f", c):gsub("%.0$", "") .. "%")
+		if info.dropGoal then return L["%s · Reference: %s"]:format(info.item, pct) end
 		return L["%s · %s"]:format(info.item, pct)
 	end
 

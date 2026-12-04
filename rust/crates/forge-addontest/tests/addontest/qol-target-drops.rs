@@ -78,7 +78,7 @@ fn solo_loot_records_each_corpse_once_and_keeps_item_quantities_separate() {
 	));
 	assert_eq!(out[0], json!(["50% (1/2)", "100% (1/1)", "5/12"]));
 	let tip = out[1][0].as_str().unwrap();
-	assert!(tip.contains("Observed (all mobs): 67% (2/3)"));
+	assert!(tip.contains("Confirmed (all mobs): 67% (2/3)"));
 	assert!(tip.contains("Cumulative drops · 4 items"));
 	assert_eq!(out[1][1], true);
 }
@@ -107,8 +107,8 @@ fn a_party_corpse_without_confirmed_personal_loot_and_partial_windows_are_unknow
 	));
 	assert_eq!(out[0], "50% (1/2)");
 	let tip = out[1].as_str().unwrap();
-	assert!(tip.contains("Observed (all mobs): 50% (1/2)"));
-	assert!(!tip.contains("Observed (this mob)"));
+	assert!(tip.contains("Confirmed (all mobs): 50% (1/2)"));
+	assert!(!tip.contains("Confirmed (this mob)"));
 }
 
 #[test]
@@ -163,17 +163,40 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	assert_eq!(out[0][2], true);
 	let before = out[1][0].as_str().unwrap();
 	assert!(before.contains("Items: 0 · Kills observed: 3 · 0.00 items/kill"), "{before}");
-	assert!(!before.contains("Observed (all mobs)"), "{before}");
+	assert!(before.contains("Your run (all mobs): 0% (0/3)"), "{before}");
+	assert!(!before.contains("Confirmed (all mobs)"), "{before}");
 	assert_eq!(out[1][1], "");
 	assert_eq!(out[1][2], true);
 	assert_eq!(out[1][3], true, "zero items draws a flat line");
 	let receipts = out[2][0].as_str().unwrap();
 	assert!(receipts.contains("Items: 3 · Kills observed: 3 · 1.00 items/kill"), "{receipts}");
+	assert!(receipts.contains("Your run (all mobs): 33% (1/3)"), "{receipts}");
 	let after = out[3][0].as_str().unwrap();
 	assert!(after.contains("Items: 3 · Kills observed: 4 · 0.75 items/kill"), "{after}");
-	assert!(after.contains("Observed (all mobs): 0% (0/1)"), "{after}");
+	assert!(after.contains("Confirmed (all mobs): 0% (0/1)"), "{after}");
+	assert!(after.contains("Your run (all mobs): 25% (1/4)"), "{after}");
 	assert_eq!(out[3][1], "0% (0/1)");
 	assert_eq!(out[3][2], true);
+}
+
+#[test]
+fn run_rate_uses_retained_kills_and_the_prior_cumulative_total() {
+	let out = run(&format!(
+		r#"{LOOT}
+		list(true)
+		local history = {{}}
+		for kill = 6, 53 do history[#history + 1] = {{ kill, kill == 53 and 5 or 2 }} end
+		Polestar.CharState().questDrops = {{ [7] = {{ [950] = {{
+			mobs = {{}}, samples = 0, history = {{}}, total = 0,
+			killYield = {{ kills = 53, items = 5, history = history, before = 2 }},
+		}} }} }}
+		local row = B.rows[2]
+		row:GetScript('OnEnter')(row)
+		emit(table.concat(tooltipText(), '\n'))
+	"#
+	));
+	let tip = out[0].as_str().unwrap();
+	assert!(tip.contains("Recent run (all mobs): 2% (1/48)"), "{tip}");
 }
 
 #[test]
@@ -260,6 +283,7 @@ fn solo_nearby_quest_loot_receipts_draw_collection_history_without_a_corpse_samp
 	let after = out[0][3].as_str().unwrap();
 	assert!(after.contains("Items collected: 2"), "{after}");
 	assert!(after.contains("Items: 2 · Kills observed: 1"), "{after}");
+	assert!(after.contains("Your run (all mobs): 0% (0/1)"), "receipts preceded the first observed kill: {after}");
 	assert_eq!(out[0][4], true);
 }
 
@@ -398,7 +422,7 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 	assert_eq!(out[5][1], "5/12");
 	let tip = out[5][2].as_str().unwrap();
 	assert!(tip.contains("Kobold Worker  0% (0/1)") && tip.contains("Kobold Laborer  50% (1/2)"));
-	assert!(tip.contains("Observed (all mobs): 33% (1/3)"));
+	assert!(tip.contains("Confirmed (all mobs): 33% (1/3)"));
 	assert_eq!(out[5][3], true, "the chart contains a plateau between observations");
 	assert_eq!(out[6], json!(["", true]));
 }
@@ -435,7 +459,7 @@ fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_t
 		worker:GetScript('OnEnter')(worker)
 		local tip = table.concat(tooltipText(), '\n')
 		emit({{ tip:find(ok, 1, true) ~= nil, tip:find(bad, 1, true) ~= nil,
-			tip:find('Observed (all mobs): 33% (1/3)', 1, true) ~= nil }})
+			tip:find('Confirmed (all mobs): 33% (1/3)', 1, true) ~= nil }})
 		worker:GetScript('OnLeave')(worker)
 		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
 		workerChance = 50
@@ -446,7 +470,7 @@ fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_t
 	));
 	assert_eq!(out[0], json!([true, true]));
 	assert_eq!(out[1], json!([true, true, "50% (1/2)", "0% (0/1)"]));
-	assert_eq!(out[2], json!(["Candle · 40% · 5/12", true]));
+	assert_eq!(out[2], json!(["Candle · Reference: 40% · 5/12", true]));
 	assert_eq!(out[3], json!([true, true, true]));
 	assert_eq!(out[4], true);
 }
