@@ -130,8 +130,12 @@ local function killYield(entry)
 	return entry.killYield or entry.partyYield
 end
 
+local function roundedPercent(hits, samples)
+	return math.floor(100 * hits / samples + 0.5)
+end
+
 local function rateText(hits, samples)
-	return L["%d%% (%d/%d)"]:format(math.floor(100 * hits / samples + 0.5), hits, samples)
+	return L["%d%% (%d/%d)"]:format(roundedPercent(hits, samples), hits, samples)
 end
 
 -- Count one success per rise in the cumulative receipt history. Older
@@ -163,6 +167,9 @@ local function recordKill(guid, death)
 				local yield = killYield(entry) or { kills = 0, items = startingItems, before = startingItems, history = {} }
 				entry.killYield, entry.partyYield = yield, nil
 				yield.kills = yield.kills + 1
+				local mobKills = yield.mobKills or {}
+				mobKills[npc] = (mobKills[npc] or 0) + 1
+				yield.mobKills = mobKills
 				if #yield.history >= HISTORY then
 					yield.pastKills = (yield.pastKills or 0) + 1
 					if yield.history[1][2] > (yield.before or 0) then yield.pastHits = (yield.pastHits or 0) + 1 end
@@ -397,6 +404,21 @@ local function leavingWorld()
 	for entry in pairs(recentKills) do recentKills[entry] = nil end
 end
 
+-- Compare the same set of observations. Older kill histories didn't retain
+-- which mobs were killed, and a missing reference rate leaves the mix unknown.
+local function expectedRate(item, mobs, samples, useKills)
+	local getChance = ns.QuestDB and ns.QuestDB.GetDropChance
+	if not (getChance and mobs and samples > 0) then return nil end
+	local known, weighted = 0, 0
+	for npc, data in pairs(mobs) do
+		local chance = getChance(item, npc)
+		if not (type(chance) == "number" and chance > 0 and chance <= 100) then return nil end
+		local count = useKills and data or data.samples
+		known, weighted = known + count, weighted + chance * count
+	end
+	if known == samples then return math.floor(weighted / samples + 0.5) end
+end
+
 local function queueSummary(quest, item, entry)
 	if entry.summarySent or completionPending[entry] or (not killYield(entry) and entry.samples == 0) then return end
 	entry.finishedAt = entry.finishedAt or C.Now()
@@ -408,24 +430,27 @@ local function queueSummary(quest, item, entry)
 		if not QoL.On("targetDropStats") then return end
 		entry.summarySent = true
 		local yield = killYield(entry)
-		local hits, samples, label
+		local hits, samples, label, expected
 		if yield then
 			hits, samples = runRate(yield)
-			label = samples < yield.kills and L["Recent drop rate: %s"] or L["Drop rate: %s"]
+			label = samples < yield.kills and L["%d%% observed recently (%d/%d)"] or L["%d%% observed (%d/%d)"]
+			expected = expectedRate(item, yield.mobKills, samples, true)
 		else
 			hits, samples = corpseHits(entry), entry.samples
-			label = L["Confirmed drop rate: %s"]
+			label = L["%d%% confirmed (%d/%d)"]
+			expected = expectedRate(item, entry.mobs, samples, false)
 		end
 		local name = entry.name or (ns.Names and ns.Names.Item(item)) or C.GetQuestTitle(quest) or tostring(item)
-		local rate = label:format(rateText(hits, samples))
+		local rate = label:format(roundedPercent(hits, samples), hits, samples)
+		local summary = L["%s complete · %s"]:format(name, rate)
+		if expected then summary = L["%s · %d%% expected"]:format(summary, expected) end
 		local startedAt = entry.startedAt or firstTimedSample(entry)
 		if startedAt then
 			local elapsed = math.max(0, entry.finishedAt - startedAt)
 			local duration = ("%d:%02d"):format(math.floor(elapsed / 60), elapsed % 60)
-			ns.Notice(L["Finished collecting %s · %s · %s elapsed"]:format(name, rate, duration))
-		else
-			ns.Notice(L["Finished collecting %s · %s"]:format(name, rate))
+			summary = L["%s · %s elapsed"]:format(summary, duration)
 		end
+		ns.Notice(summary)
 	end)
 end
 

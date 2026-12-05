@@ -202,6 +202,10 @@ fn finished_collection_prints_the_full_run_once_after_the_final_receipt() {
 		r#"{LOOT}
 		LOOT_ITEM_SELF = "You receive loot: %s."
 		local finished = false
+		Polestar.QuestDB.GetDropChance = function(id, npc)
+			assert(id == 950)
+			return npc == 257 and 20 or npc == 80 and 60 or nil
+		end
 		C_QuestLog.GetQuestObjectives = function(id)
 			if id == 7 and q.log[id] then return {{
 				{{ type = 'item', text = 'Candle: 5/12', finished = finished, numFulfilled = finished and 12 or 5, numRequired = 12 }},
@@ -209,11 +213,11 @@ fn finished_collection_prints_the_full_run_once_after_the_final_receipt() {
 			}} end
 		end
 		local receipt = 'You receive loot: |Hitem:950:0|h[Candle]|h.'
-		local function kill(i) stub.fire('PARTY_KILL', 'Player-0-1', mob(257, i)) end
+		local function kill(i) stub.fire('PARTY_KILL', 'Player-0-1', mob(i <= 40 and 257 or 80, i)) end
 		local function summaries()
 			local lines = {{}}
 			for _, msg in ipairs(stub.messages) do
-				if msg:find('Finished collecting Candle', 1, true) then lines[#lines + 1] = msg:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') end
+				if msg:find('Candle complete', 1, true) then lines[#lines + 1] = msg:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') end
 			end
 			return lines
 		end
@@ -247,8 +251,51 @@ fn finished_collection_prints_the_full_run_once_after_the_final_receipt() {
 	"#
 	));
 	assert_eq!(out[0], 0, "wait for the final loot receipt");
-	assert_eq!(out[1], json!(["Polestar: Finished collecting Candle · Drop rate: 4% (2/50) · 1:15 elapsed"]));
+	assert_eq!(out[1], json!(["Polestar: Candle complete · 4% observed (2/50) · 28% expected · 1:15 elapsed"]));
 	assert_eq!(out[2], 1, "hand-in and abandonment do not add another summary");
+}
+
+#[test]
+fn completion_expected_rate_requires_a_reference_for_every_observation() {
+	let out = run(&format!(
+		r#"{LOOT}
+		local chances = {{ [257] = 20 }}
+		Polestar.QuestDB.GetDropChance = function(id, npc)
+			assert(id == 950)
+			return chances[npc]
+		end
+		local function finish()
+			stub.fire('QUEST_TURNED_IN', 7)
+			stub.advance(2, 2)
+			local last = stub.messages[#stub.messages] or ''
+			emit(last:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''))
+			q.log[7] = nil
+			stub.fire('QUEST_REMOVED', 7)
+		end
+		list(true)
+		stub.fire('PARTY_KILL', 'Player-0-1', mob(257, 1))
+		stub.fire('PARTY_KILL', 'Player-0-1', mob(80, 2))
+		finish()
+		chances[80] = 60
+		list(true)
+		Polestar.CharState().questDrops = {{ [7] = {{ [950] = {{
+			mobs = {{}}, samples = 0, history = {{}}, total = 0,
+			killYield = {{ kills = 1, items = 1, history = {{ {{ 1, 1 }} }} }},
+		}} }} }}
+		stub.fire('PARTY_KILL', 'Player-0-1', mob(257, 3))
+		finish()
+		list(true)
+		local a, b = mob(257, 4), mob(80, 5)
+		stub.fire('UNIT_DIED', a)
+		stub.fire('UNIT_DIED', b)
+		sample({{ item(950, a), item(951, b) }}, false)
+		finish()
+	"#
+	));
+	assert_eq!(out[0], "Polestar: Candle complete · 0% observed (0/2) · 0:00 elapsed");
+	assert_eq!(out[1], "Polestar: Candle complete · 50% observed (1/2) · 0:00 elapsed");
+	let confirmed = out[2].as_str().unwrap();
+	assert!(confirmed.starts_with("Polestar: Candle complete · 50% confirmed (1/2) · 40% expected · "), "{confirmed}");
 }
 
 #[test]
