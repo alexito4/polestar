@@ -530,7 +530,7 @@ fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_t
 	));
 	assert_eq!(out[0], json!([true, true]));
 	assert_eq!(out[1], json!([true, true, "50% (1/2)", "0% (0/1)"]));
-	assert_eq!(out[2], json!(["Candle · Reference: 40% · 5/12", true]));
+	assert_eq!(out[2], json!(["Candle · 40% · 5/12", true]));
 	assert_eq!(out[3], json!([true, true, true]));
 	assert_eq!(out[4], true);
 }
