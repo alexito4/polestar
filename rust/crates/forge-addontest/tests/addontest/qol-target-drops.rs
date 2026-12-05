@@ -182,6 +182,61 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 }
 
 #[test]
+fn finished_collection_prints_the_full_run_once_after_the_final_receipt() {
+	let out = run(&format!(
+		r#"{LOOT}
+		LOOT_ITEM_SELF = "You receive loot: %s."
+		local finished = false
+		C_QuestLog.GetQuestObjectives = function(id)
+			if id == 7 and q.log[id] then return {{
+				{{ type = 'item', text = 'Candle: 5/12', finished = finished, numFulfilled = finished and 12 or 5, numRequired = 12 }},
+				{{ type = 'monster', text = 'Wolves slain: 0/1', numFulfilled = 0, numRequired = 1 }},
+			}} end
+		end
+		local receipt = 'You receive loot: |Hitem:950:0|h[Candle]|h.'
+		local function kill(i) stub.fire('PARTY_KILL', 'Player-0-1', mob(257, i)) end
+		local function summaries()
+			local lines = {{}}
+			for _, msg in ipairs(stub.messages) do
+				if msg:find('Finished collecting Candle', 1, true) then lines[#lines + 1] = msg:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '') end
+			end
+			return lines
+		end
+		list(true)
+		kill(1)
+		stub.fire('CHAT_MSG_LOOT', receipt)
+		stub.advance(75, 75)
+		for i = 2, 50 do kill(i) end
+		finished = true
+		q.step({{}})
+		stub.fire('QUEST_LOG_UPDATE')
+		stub.advance(0.25)
+		emit(#summaries())
+		stub.fire('CHAT_MSG_LOOT', receipt)
+		stub.fire('QUEST_LOG_UPDATE')
+		stub.advance(2)
+		emit(summaries())
+		stub.fire('QUEST_LOG_UPDATE')
+		stub.fire('QUEST_TURNED_IN', 7)
+		q.log[7] = nil
+		stub.fire('QUEST_REMOVED', 7)
+		stub.advance(2)
+		finished = false
+		list(true)
+		kill(51)
+		q.log[7] = nil
+		stub.fire('QUEST_REMOVED', 7)
+		stub.fire('QUEST_LOG_UPDATE')
+		stub.advance(2)
+		emit(#summaries())
+	"#
+	));
+	assert_eq!(out[0], 0, "wait for the final loot receipt");
+	assert_eq!(out[1], json!(["Polestar: Finished collecting Candle · Drop rate: 4% (2/50) · 1:15 elapsed"]));
+	assert_eq!(out[2], 1, "hand-in and abandonment do not add another summary");
+}
+
+#[test]
 fn run_rate_uses_retained_kills_and_the_prior_cumulative_total() {
 	let out = run(&format!(
 		r#"{LOOT}

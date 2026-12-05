@@ -15,7 +15,9 @@ local clearEpoch = 0
 local targets, previousTargets, previousAt
 local read, cleared, windowSources, otherLootAt, lastReceiptLine
 local recentKills = setmetatable({}, { __mode = "k" })
+local completionPending = {}
 local RECEIPT_GRACE = 5 -- a loot receipt can follow removal of its completed row
+local SUMMARY_DELAY = 1
 
 local function npcOf(guid)
 	if type(guid) ~= "string" then return nil end
@@ -90,6 +92,13 @@ local function changed()
 	ns.Fire("QUEST_DROP_STATS_CHANGED")
 end
 
+local function firstTimedSample(entry)
+	local corpse = entry.history[1]
+	local receipt = entry.collected and entry.collected.history[1]
+	if corpse and receipt then return math.min(corpse[1], receipt[1]) end
+	return (corpse or receipt) and (corpse or receipt)[1]
+end
+
 local function stats(info, create)
 	local goal = info and info.dropGoal
 	if not goal then return nil end
@@ -97,11 +106,16 @@ local function stats(info, create)
 	local all = state.questDrops
 	local quest = all and all[goal.quest]
 	local item = quest and quest[goal.item]
-	if item or not create then return item end
-	if not all then all = {}; state.questDrops = all end
-	if not quest then quest = {}; all[goal.quest] = quest end
-	item = { mobs = {}, history = {}, total = 0, samples = 0 }
-	quest[goal.item] = item
+	if not create then return item end
+	if not item then
+		if not all then all = {}; state.questDrops = all end
+		if not quest then quest = {}; all[goal.quest] = quest end
+		item = { mobs = {}, history = {}, total = 0, samples = 0 }
+		quest[goal.item] = item
+	end
+	item.startedAt = item.startedAt or firstTimedSample(item) or C.Now()
+	item.name = info.item or item.name
+	item.line = goal.line or item.line
 	return item
 end
 
@@ -116,6 +130,27 @@ local function killYield(entry)
 	return entry.killYield or entry.partyYield
 end
 
+local function rateText(hits, samples)
+	return L["%d%% (%d/%d)"]:format(math.floor(100 * hits / samples + 0.5), hits, samples)
+end
+
+-- Count one success per rise in the cumulative receipt history. Older
+-- builds kept only the visible chart, so any lost prefix stays unknown.
+local function runRate(yield)
+	local hits, prior = yield.pastHits or 0, yield.before or 0
+	for _, point in ipairs(yield.history) do
+		if point[2] > prior then hits = hits + 1 end
+		prior = point[2]
+	end
+	return hits, (yield.pastKills or 0) + #yield.history
+end
+
+local function corpseHits(entry)
+	local hits = 0
+	for _, mob in pairs(entry.mobs) do hits = hits + mob.hits end
+	return hits
+end
+
 local function recordKill(guid, death)
 	if not death or death.counted then return end
 	death.counted = true
@@ -128,6 +163,10 @@ local function recordKill(guid, death)
 				local yield = killYield(entry) or { kills = 0, items = startingItems, before = startingItems, history = {} }
 				entry.killYield, entry.partyYield = yield, nil
 				yield.kills = yield.kills + 1
+				if #yield.history >= HISTORY then
+					yield.pastKills = (yield.pastKills or 0) + 1
+					if yield.history[1][2] > (yield.before or 0) then yield.pastHits = (yield.pastHits or 0) + 1 end
+				end
 				appendHistory(yield, yield.kills, yield.items)
 				recentKills[entry] = { item = info.dropGoal.item, at = death.at }
 				counted[entry] = true
@@ -358,10 +397,61 @@ local function leavingWorld()
 	for entry in pairs(recentKills) do recentKills[entry] = nil end
 end
 
+local function queueSummary(quest, item, entry)
+	if entry.summarySent or completionPending[entry] or (not killYield(entry) and entry.samples == 0) then return end
+	entry.finishedAt = entry.finishedAt or C.Now()
+	completionPending[entry] = true
+	-- The quest log and the target list can update before the last loot
+	-- receipt arrives. Keep the entry alive through that event burst.
+	ns.After(SUMMARY_DELAY, function()
+		completionPending[entry], recentKills[entry] = nil, nil
+		if not QoL.On("targetDropStats") then return end
+		entry.summarySent = true
+		local yield = killYield(entry)
+		local hits, samples, label
+		if yield then
+			hits, samples = runRate(yield)
+			label = samples < yield.kills and L["Recent drop rate: %s"] or L["Drop rate: %s"]
+		else
+			hits, samples = corpseHits(entry), entry.samples
+			label = L["Confirmed drop rate: %s"]
+		end
+		local name = entry.name or (ns.Names and ns.Names.Item(item)) or C.GetQuestTitle(quest) or tostring(item)
+		local rate = label:format(rateText(hits, samples))
+		local startedAt = entry.startedAt or firstTimedSample(entry)
+		if startedAt then
+			local elapsed = math.max(0, entry.finishedAt - startedAt)
+			local duration = ("%d:%02d"):format(math.floor(elapsed / 60), elapsed % 60)
+			ns.Notice(L["Finished collecting %s · %s · %s elapsed"]:format(name, rate, duration))
+		else
+			ns.Notice(L["Finished collecting %s · %s"]:format(name, rate))
+		end
+	end)
+end
+
+local function checkCompleted()
+	for quest, items in pairs(ns.CharState().questDrops or {}) do
+		if C.IsOnQuest(quest) and not C.IsQuestFailed(quest) then
+			local ready = C.IsQuestReadyForTurnIn(quest)
+			local objectives = not ready and C.GetQuestObjectives(quest)
+			for item, entry in pairs(items) do
+				local objective = objectives and objectives[entry.line]
+				if ready or (objective and objective.type == "item" and objective.finished) then queueSummary(quest, item, entry) end
+			end
+		end
+	end
+end
+
+local function turnedIn(_, quest)
+	quest = C.Readable(quest)
+	local all = ns.CharState().questDrops
+	for item, entry in pairs(all and all[quest] or {}) do queueSummary(quest, item, entry) end
+end
+
 local events = {
 	UNIT_DIED = rememberDeath, PARTY_KILL = creditedKill, UNIT_SPELLCAST_SUCCEEDED = lootCast,
 	LOOT_OPENED = opened, LOOT_SLOT_CLEARED = beforeRead, LOOT_CLOSED = closed, CHAT_MSG_LOOT = personalLoot,
-	PLAYER_LEAVING_WORLD = leavingWorld,
+	QUEST_LOG_UPDATE = checkCompleted, QUEST_TURNED_IN = turnedIn, PLAYER_LEAVING_WORLD = leavingWorld,
 }
 local listening = false
 local function sync()
@@ -385,15 +475,13 @@ ns.RegisterEvent("QUEST_REMOVED", function(_, quest)
 	quest = C.Readable(quest)
 	local removed = all and quest and all[quest]
 	if removed then
-		for _, entry in pairs(removed) do recentKills[entry] = nil end
+		for _, entry in pairs(removed) do
+			if not completionPending[entry] then recentKills[entry] = nil end
+		end
 		all[quest] = nil
 		changed()
 	end
 end)
-
-local function rateText(hits, samples)
-	return L["%d%% (%d/%d)"]:format(math.floor(100 * hits / samples + 0.5), hits, samples)
-end
 
 function Drops.Rate(info)
 	if not QoL.On("targetDropStats") then return nil end
@@ -621,14 +709,7 @@ function Drops.Tooltip(lines, info, names, infos)
 		lines[#lines + 1] = count
 	end
 	if yield then
-		-- A rise in the same interval counts once, even when it contains
-		-- a stack or multiple receipts. Use only the retained intervals.
-		local hits, prior = 0, yield.before or 0
-		for _, point in ipairs(yield.history) do
-			if point[2] > prior then hits = hits + 1 end
-			prior = point[2]
-		end
-		local samples = #yield.history
+		local hits, samples = runRate(yield)
 		local label = samples < yield.kills and L["Recent run (all mobs): %s"] or L["Your run (all mobs): %s"]
 		lines[#lines + 1] = label:format(rateText(hits, samples))
 		if hits > 0 then
@@ -640,9 +721,7 @@ function Drops.Tooltip(lines, info, names, infos)
 	local function content(parent, width) return plot(parent, width, entry, chartInfo.dropGoal.item) end
 	if entry.samples > 0 then
 		-- Pool successful corpses across the objective.
-		local hits = 0
-		for _, mob in pairs(entry.mobs) do hits = hits + mob.hits end
-		local overall = rateText(hits, entry.samples)
+		local overall = rateText(corpseHits(entry), entry.samples)
 		local summary = summaryItem and L["Confirmed for %s (all mobs): %s"]:format(summaryItem, overall)
 			or L["Confirmed (all mobs): %s"]:format(overall)
 		lines[#lines + 1] = summary
