@@ -58,6 +58,26 @@ end
 local function tooltipChart()
 	return PolestarTip and PolestarTip:IsShown() and PolestarTip.psContent or nil
 end
+local function stripMarks()
+	local marks, label = {}, nil
+	local chart = tooltipChart()
+	if chart then
+		for _, region in ipairs({ chart:GetRegions() }) do
+			if region:IsShown() then
+				if region:GetObjectType() == 'FontString' then
+					assert(not label, 'expected a single chart label')
+					label = region:GetText()
+				else
+					local _, _, _, x = region:GetPoint()
+					marks[#marks + 1] = { x, region:GetHeight() > 2 and '+' or '-' }
+				end
+			end
+		end
+	end
+	table.sort(marks, function(a, b) return a[1] < b[1] end)
+	for i, mark in ipairs(marks) do marks[i] = mark[2] end
+	return table.concat(marks), label
+end
 "#;
 
 #[test]
@@ -123,14 +143,8 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 		local row = B.rows[1]
 		local function hover()
 			row:GetScript('OnEnter')(row)
-			local chart = tooltipChart()
-			local flat = false
-			if chart then
-				for _, region in ipairs({{ chart:GetRegions() }}) do
-					if region:IsShown() and region:GetHeight() == 1 and region:GetWidth() >= 150 then flat = true end
-				end
-			end
-			emit({{ table.concat(tooltipText(), '\n'), rate(row), chart ~= nil, flat }})
+			local marks, label = stripMarks()
+			emit({{ table.concat(tooltipText(), '\n'), rate(row), marks, label }})
 			row:GetScript('OnLeave')(row)
 		end
 		stub.fire('PARTY_KILL', player, mob(257, 5))
@@ -160,15 +174,15 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	));
 	let solo = out[0][0].as_str().unwrap();
 	assert!(solo.contains("Your run (all mobs): 0% (0/1)"), "{solo}");
-	assert_eq!(out[0][2], true);
+	assert_eq!(out[0][2], "-");
 	let before = out[1][0].as_str().unwrap();
 	assert!(!before.contains("Kills observed:"), "{before}");
 	assert!(before.contains("Your run (all mobs): 0% (0/3)"), "{before}");
 	assert!(!before.contains("Next drop:"), "{before}");
 	assert!(!before.contains("Confirmed (all mobs)"), "{before}");
 	assert_eq!(out[1][1], "");
-	assert_eq!(out[1][2], true);
-	assert_eq!(out[1][3], true, "zero items draws a flat line");
+	assert_eq!(out[1][2], "---", "observed kills without drops show dashes");
+	assert_eq!(out[1][3], "Recent kills (3)");
 	let receipts = out[2][0].as_str().unwrap();
 	assert!(receipts.contains("Items collected: 3"), "{receipts}");
 	assert!(receipts.contains("Your run (all mobs): 33% (1/3)"), "{receipts}");
@@ -178,7 +192,8 @@ fn solo_and_party_kills_share_a_chart_and_only_personal_receipts_count() {
 	assert!(after.contains("Your run (all mobs): 25% (1/4)"), "{after}");
 	assert!(after.contains("Next drop: ~4 more kills on average"), "{after}");
 	assert_eq!(out[3][1], "0% (0/1)");
-	assert_eq!(out[3][2], true);
+	assert_eq!(out[2][2], "--+", "multiple items occupy one kill mark");
+	assert_eq!(out[3][2], "--+-", "kill history takes precedence over confirmed loot");
 }
 
 #[test]
@@ -297,7 +312,7 @@ fn the_chart_and_wrapped_text_fit_the_tooltip_without_using_the_game_tooltip() {
 }
 
 #[test]
-fn solo_nearby_quest_loot_receipts_draw_collection_history_without_a_corpse_sample() {
+fn solo_nearby_quest_loot_receipts_show_the_item_count_before_the_first_kill() {
 	let out = run(&format!(
 		r#"{LOOT}
 		LOOT_ITEM_SELF = "You receive loot: %s."
@@ -339,7 +354,7 @@ fn solo_nearby_quest_loot_receipts_draw_collection_history_without_a_corpse_samp
 	));
 	let first = out[0][0].as_str().unwrap();
 	assert!(first.contains("Items collected: 1"), "{first}");
-	assert_eq!(out[0][1], true);
+	assert_eq!(out[0][1], false, "receipt alone cannot establish a kill or corpse sample");
 	assert_eq!(out[0][2], "", "no source means no per-mob sample");
 	let after = out[0][3].as_str().unwrap();
 	assert!(after.contains("Items collected: 2"), "{after}");
@@ -455,14 +470,9 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 		end
 		B.anchor:GetScript('OnClick')(B.anchor, 'LeftButton')
 		row:GetScript('OnEnter')(row)
-		local chart = tooltipChart()
 		local tip = table.concat(tooltipText(), '\n')
-		local flat
-		for _, region in ipairs({{ chart:GetRegions() }}) do
-			local _, _, _, _, y = region:GetPoint()
-			if y > 3 and region:GetHeight() == 1 and region:GetWidth() > 50 then flat = true end
-		end
-		emit({{ rate(row), row.Count:GetText(), tip, flat == true }})
+		local marks, label = stripMarks()
+		emit({{ rate(row), row.Count:GetText(), tip, marks, label }})
 		set('targetDropStats', false)
 		row:GetScript('OnLeave')(row)
 		row:GetScript('OnEnter')(row)
@@ -483,7 +493,8 @@ fn compact_and_folded_rows_keep_progress_and_their_secure_actions() {
 	let tip = out[5][2].as_str().unwrap();
 	assert!(tip.contains("Kobold Worker  0% (0/1)") && tip.contains("Kobold Laborer  50% (1/2)"));
 	assert!(tip.contains("Confirmed (all mobs): 33% (1/3)"));
-	assert_eq!(out[5][3], true, "the chart contains a plateau between observations");
+	assert_eq!(out[5][3], "-+-");
+	assert_eq!(out[5][4], "Recent confirmed loot (3)");
 	assert_eq!(out[6], json!(["", true]));
 }
 
@@ -536,45 +547,27 @@ fn observed_rates_follow_reference_chances_as_they_arrive_and_preserve_neutral_t
 }
 
 #[test]
-fn tooltip_charts_compare_recent_loot_to_its_mob_mix_and_show_miss_streaks() {
+fn loot_strip_shows_only_the_last_twenty_kills_and_hides_unused_marks() {
 	let out = run(&format!(
 		r#"{LOOT}
 		list(true)
-		-- Saved by the old build, with an older stack outside the visible history.
-		local saved = {{ mobs = {{ [257] = {{ hits = 1, samples = 3 }}, [80] = {{ hits = 1, samples = 2 }} }},
-			history = {{ {{ 100, 2, mob(257, 2) }}, {{ 103, 2, mob(80, 3) }},
-				{{ 110, 5, mob(80, 4) }}, {{ 113, 5, mob(257, 5) }} }},
-			before = 2, total = 5, samples = 5 }}
+		local history = {{}}
+		for i = 1, 25 do history[i] = {{ i, i < 10 and 1 or i < 25 and 2 or 3 }} end
+		local saved = {{ mobs = {{}}, samples = 0, history = {{}}, total = 0,
+			killYield = {{ kills = 25, items = 3, history = history }} }}
 		Polestar.CharState().questDrops = {{ [7] = {{ [950] = saved }} }}
-		local missing
-		Polestar.QuestDB.GetDropChance = function(id, npc)
-			assert(id == 950)
-			if npc == 257 then return 20 end
-			if not missing then return 60 end
-		end
 		local row = B.rows[1]
 		local function hover()
 			row:GetScript('OnEnter')(row)
-			local charts = tooltipChart()
-			local rendered, hits, misses, dots = {{}}, 0, 0, 0
-			for _, region in ipairs({{ charts:GetRegions() }}) do
-				if region:IsShown() and region:GetObjectType() == 'FontString' then
-					rendered[#rendered + 1] = region:GetText()
-				elseif region:IsShown() then
-					local _, _, _, _, y = region:GetPoint()
-					if y == 3 and region:GetHeight() == 8 then hits = hits + 1
-					elseif y == 3 and region:GetHeight() == 2 then misses = misses + 1
-					elseif region:GetWidth() == 2 and region:GetHeight() == 2 then dots = dots + 1 end
-				end
-			end
+			local marks, label = stripMarks()
 			row:GetScript('OnLeave')(row)
-			return {{ rendered, hits, misses, dots > 1 }}
+			emit({{ marks, label }})
 		end
-		emit(hover())
-		missing = true
-		emit(hover())
+		hover()
+		saved.killYield = {{ kills = 1, items = 1, history = {{ {{ 1, 1 }} }} }}
+		hover()
 	"#
 	));
-	assert_eq!(out[0], json!([["Loots with drops: 1 observed · 1.6 expected", "Drop history · longest miss streak: 2", "Drops over time"], 1, 3, true]));
-	assert_eq!(out[1], json!([["Loots with drops: 1 observed", "Drop history · longest miss streak: 2", "Drops over time"], 1, 3, false]));
+	assert_eq!(out[0], json!(["----+--------------+", "Recent kills (20)"]));
+	assert_eq!(out[1], json!(["+", "Recent kills (1)"]));
 }

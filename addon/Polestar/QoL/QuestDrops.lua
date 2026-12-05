@@ -504,186 +504,54 @@ local function tooltipRate(info)
 	return rate
 end
 
-local chart, segments, lootLabel, historyLabel, killLabel, timeLabel
-local WIDTH, HEIGHT = 156, 34
-local function drawSegment(i, x, y, w, h, tone)
-	local tex = segments[i]
-	if not tex then
-		tex = chart:CreateTexture(nil, "ARTWORK")
-		tex:SetTexture(ns.Theme.Media("white"))
-		segments[i] = tex
-	end
-	tex:SetVertexColor(ns.Theme.Color(tone))
-	tex:ClearAllPoints()
-	tex:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", x, 3 + y)
-	tex:SetSize(math.max(w, 1), math.max(h, 1))
-	tex:Show()
-	return i + 1
-end
+local chart, marks, stripLabel
+local STRIP_LIMIT, MARK_HEIGHT, LABEL_Y = 20, 8, 15
 
-local function drawStep(i, x, y, nextX, nextY)
-	if nextX > x then i = drawSegment(i, x, y, nextX - x, 1, "accent") end
-	return drawSegment(i, nextX, y, 1, nextY - y, "accent")
-end
-
-local function plotCumulative(i, base, history, total, before, first)
-	local span = math.max(history[#history][1] - first, 1)
-	local scale = HEIGHT / math.max(total, 1)
-	local x, y = 0, base + scale * (before or 0)
-	i = drawSegment(i, 0, base, WIDTH, 1, "textDim")
-	for _, sample in ipairs(history) do
-		local nextY = base + scale * sample[2]
-		if nextY > y then
-			local nextX = WIDTH * (sample[1] - first) / span
-			i = drawStep(i, x, y, nextX, nextY)
-			x, y = nextX, nextY
-		end
-	end
-	return drawSegment(i, x, y, WIDTH - x, 1, "accent")
-end
-
--- The old history already records the corpse and running item count. Each
--- increase is one hit, even for a stack, and the count before the retained
--- history tells us whether its first corpse dropped anything.
-local function lootSeries(entry, item)
-	local getChance = ns.QuestDB and ns.QuestDB.GetDropChance
-	local series, prior = {}, entry.before or 0
-	local hits, streak, longest = 0, 0, 0
-	local expected = getChance and 0
-	for i, sample in ipairs(entry.history) do
-		local drop = sample[2] > prior
-		prior = sample[2]
-		if drop then
-			hits, streak = hits + 1, 0
-		else
-			streak = streak + 1
-			longest = math.max(longest, streak)
-		end
-		if expected then
-			local npc = npcOf(sample[3])
-			local chance = npc and getChance(item, npc)
-			-- A partial baseline would compare different sets of corpses.
-			if type(chance) == "number" and chance > 0 and chance <= 100 then
-				expected = expected + chance / 100
-			else
-				expected = nil
-			end
-		end
-		series[i] = { drop = drop, expected = expected }
-	end
-	return series, hits, expected, longest
-end
-
-local function plotLoot(i, base, series, hits, expected)
-	local step = WIDTH / #series
-	local scale = HEIGHT / math.max(hits, expected or 0, 1)
-	i = drawSegment(i, 0, base, WIDTH, 1, "textDim")
-	if expected then
-		local dot, left = 0, 0
-		for n, point in ipairs(series) do
-			local rightX = n * step
-			-- Space dots in pixels even for very short or long histories.
-			while dot <= rightX do
-				local fraction = (dot - (rightX - step)) / step
-				local value = left + fraction * (point.expected - left)
-				i = drawSegment(i, dot, base + value * scale, 2, 2, "textDim")
-				dot = dot + 4
-			end
-			left = point.expected
-		end
-	end
-	local x, y, count = 0, base, 0
-	for n, point in ipairs(series) do
-		if point.drop then
-			count = count + 1
-			local nextX, nextY = n * step, base + count * scale
-			i = drawStep(i, x, y, nextX, nextY)
-			x, y = nextX, nextY
-		end
-	end
-	return drawSegment(i, x, y, WIDTH - x, 1, "accent")
-end
-
-local function plotHistory(i, series, base)
-	local step = WIDTH / #series
-	local width = math.min(step - 1, 4)
-	for n, point in ipairs(series) do
-		local x = (n - 0.5) * step - width / 2
-		i = drawSegment(i, x, base, width, point.drop and 8 or 2, point.drop and "accent" or "textDim")
-	end
-	return i
-end
-
-local function placeLabel(label, text, y, width)
-	ns.Theme.Font(label, "small")
-	label:SetTextColor(ns.Theme.Color("text"))
-	label:ClearAllPoints()
-	label:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 0, y)
-	label:SetText(text)
-	label:SetWordWrap(true)
-	label:SetWidth(math.max(1, math.min(width, label:GetUnboundedStringWidth())))
-	label:Show()
-	return label:GetStringHeight()
-end
-
-local function plot(parent, maxWidth, entry, item)
+local function plotStrip(parent, maxWidth, series, kills)
 	if not chart then
 		chart = CreateFrame("Frame", nil, parent)
 		chart:EnableMouse(false)
-		lootLabel = chart:CreateFontString(nil, "OVERLAY")
-		historyLabel = chart:CreateFontString(nil, "OVERLAY")
-		segments = {}
+		stripLabel = chart:CreateFontString(nil, "OVERLAY")
+		stripLabel:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", 0, LABEL_Y)
+		stripLabel:SetWordWrap(true)
+		marks = {}
 	end
-	local nextSegment, height, width = 1, 0, WIDTH + 2
-	local yield = killYield(entry)
-	if yield then
-		if not killLabel then killLabel = chart:CreateFontString(nil, "OVERLAY") end
-		local labelY = HEIGHT + 6
-		height = labelY + placeLabel(killLabel, L["Items by observed kill"], labelY, maxWidth)
-		width = math.max(width, killLabel:GetWidth())
-		nextSegment = plotCumulative(nextSegment, 0, yield.history, yield.items, yield.before, yield.history[1][1] - 1)
-	elseif killLabel then
-		killLabel:Hide()
+	local history = series.history
+	local count = math.min(#history, STRIP_LIMIT)
+	local first = #history - count + 1
+	local prior = first > 1 and history[first - 1][2] or series.before or 0
+	local pitch = math.min(8, maxWidth / count)
+	local width = math.min(5, math.max(1, pitch - 2))
+	for i = 1, count do
+		local total = history[first + i - 1][2]
+		local drop = total > prior
+		prior = total
+		local mark = marks[i]
+		if not mark then
+			mark = chart:CreateTexture(nil, "ARTWORK")
+			mark:SetTexture(ns.Theme.Media("white"))
+			marks[i] = mark
+		end
+		local height = drop and MARK_HEIGHT or 2
+		mark:SetVertexColor(ns.Theme.Color(drop and "accent" or "textDim"))
+		mark:ClearAllPoints()
+		mark:SetPoint("BOTTOMLEFT", chart, "BOTTOMLEFT", (i - 1) * pitch + (pitch - width) / 2, 3 + (MARK_HEIGHT - height) / 2)
+		mark:SetSize(width, height)
+		mark:Show()
 	end
-	if entry.samples > 0 then
-		local series, hits, expected, longest = lootSeries(entry, item)
-		local historyY = height + 13 + (yield and 6 or 0)
-		local historyH = placeLabel(historyLabel, L["Drop history · longest miss streak: %d"]:format(longest), historyY, maxWidth)
-		local lootY = historyY + historyH + 2
-		local label = expected and L["Loots with drops: %d observed · %.1f expected"]:format(hits, expected)
-			or L["Loots with drops: %d observed"]:format(hits)
-		local labelY = lootY + HEIGHT + 6
-		local labelH = placeLabel(lootLabel, label, labelY, maxWidth)
-		height = labelY + labelH
-		width = math.max(width, lootLabel:GetWidth(), historyLabel:GetWidth())
-		nextSegment = plotLoot(nextSegment, lootY, series, hits, expected)
-		nextSegment = plotHistory(nextSegment, series, historyY - 13)
-	else
-		lootLabel:Hide()
-		historyLabel:Hide()
-	end
-	local collection = entry.collected or (entry.samples > 0 and entry)
-	if collection then
-		local history = collection.history
-		local timeY = height > 0 and height + 6 or 0
-		nextSegment = plotCumulative(nextSegment, timeY, history, collection.total, collection.before, history[1][1])
-		local labelY = timeY + HEIGHT + 6
-		if not timeLabel then timeLabel = chart:CreateFontString(nil, "OVERLAY") end
-		local label = entry.collected and L["Items over time"] or L["Drops over time"]
-		height = labelY + placeLabel(timeLabel, label, labelY, maxWidth)
-		width = math.max(width, timeLabel:GetWidth())
-	elseif timeLabel then
-		timeLabel:Hide()
-	end
-	chart:SetSize(width, height + 4)
-	for i = nextSegment, #segments do segments[i]:Hide() end
+	for i = count + 1, #marks do marks[i]:Hide() end
+	local label = kills and L["Recent kills (%d)"] or L["Recent confirmed loot (%d)"]
+	ns.Theme.Font(stripLabel, "small")
+	stripLabel:SetTextColor(ns.Theme.Color("text"))
+	stripLabel:SetText(label:format(count))
+	stripLabel:SetWidth(math.max(1, math.min(maxWidth, stripLabel:GetUnboundedStringWidth())))
+	chart:SetSize(math.max(count * pitch, stripLabel:GetWidth()), LABEL_Y + stripLabel:GetStringHeight() + 2)
 	return chart
 end
 
 function Drops.Tooltip(lines, info, names, infos)
 	if not QoL.On("targetDropStats") then return end
-	local chartInfo = info
-	local entry = stats(chartInfo)
+	local entry = stats(info)
 	local summaryItem
 	if names and #names > 1 then
 		for _, name in ipairs(names) do
@@ -693,7 +561,7 @@ function Drops.Tooltip(lines, info, names, infos)
 			if not entry or entry.samples == 0 then
 				local candidate = stats(target)
 				if candidate and (not entry or candidate.samples > 0) then
-					chartInfo, entry, summaryItem = target, candidate, target.item
+					entry, summaryItem = candidate, target.item
 				end
 			end
 		end
@@ -718,7 +586,6 @@ function Drops.Tooltip(lines, info, names, infos)
 				or L["Next drop: ~%d more kills on average"]:format(kills)
 		end
 	end
-	local function content(parent, width) return plot(parent, width, entry, chartInfo.dropGoal.item) end
 	if entry.samples > 0 then
 		-- Pool successful corpses across the objective.
 		local overall = rateText(corpseHits(entry), entry.samples)
@@ -726,12 +593,11 @@ function Drops.Tooltip(lines, info, names, infos)
 			or L["Confirmed (all mobs): %s"]:format(overall)
 		lines[#lines + 1] = summary
 	end
-	local collection = entry.collected or (entry.samples > 0 and entry)
-	if collection then
-		local history = collection.history
-		local span = history[#history][1] - history[1][1]
-		local label = entry.collected and L["Items collected: %d · %d s"] or L["Cumulative drops · %d items · %d s"]
-		lines[#lines + 1] = label:format(collection.total, span)
+	if entry.collected then
+		lines[#lines + 1] = L["Items collected: %d"]:format(entry.collected.total)
+	elseif entry.samples > 0 then
+		lines[#lines + 1] = L["Cumulative drops · %d items"]:format(entry.total)
 	end
-	return (yield or collection) and content or nil
+	local series = yield or (entry.samples > 0 and entry)
+	if series then return function(parent, width) return plotStrip(parent, width, series, yield ~= nil) end end
 end
