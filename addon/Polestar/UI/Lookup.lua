@@ -4,12 +4,13 @@
 -- treasures), and for the selection, where to get it, ranked for this
 -- character, with one click to a guide.
 --
--- Search only, never browsing: nothing lists a whole data set. The hub's
+-- Search across the Codex or browse curated profession farms. The hub's
 -- search box drives it while the section is shown (typing searches after a
 -- short pause; Up/Down walk the results, Enter acts on the selection). An
 -- empty search shows the recent lookups (CharState().ui.recentLookups) and
 -- a hint. The sidebar filters the current results by kind: Everything, then
--- the kinds found, with their counts. Under the 152 line, left: the results
+-- Tailoring and Enchanting, then the kinds found with their counts. Under
+-- the 152 line, left: the results
 -- grouped by kind, one line each (icon in the gutter, the name in its
 -- quality or subject colour, a short subtitle right); under Everything a
 -- kind shows its first few and a "Show all" line; a kind shows a page of
@@ -44,6 +45,7 @@ local UI, Theme, W = ns.UI, ns.Theme, ns.Widgets
 local L = ns.L
 local floor, max, min, type, ipairs, pairs, tostring, format = math.floor, math.max, math.min, type, ipairs, pairs, tostring, string.format
 local ZoneArt = UI.ZoneArt
+local Farming = ns.Farming
 
 local SH = W.SHELL
 local DETAIL_W = 372 -- the details pane, right (the guide menu's)
@@ -65,6 +67,7 @@ local DOT = "  \194\183  "
 local LQ, RQ = "\226\128\156", "\226\128\157"
 
 local LK = {}
+local PROFESSION = { tailoring = L["Tailoring"], enchanting = L["Enchanting"] }
 UI.Lookup = LK
 
 -- Per kind: the glyph, the subject colour of its names (item kinds use
@@ -95,7 +98,7 @@ local FALLBACK_KINDS = {
 local SOURCE_ICON = {
 	vendor = "icon-vendor", drop = "icon-kill", object = "icon-interact", quest = "icon-accept", gift = "icon-talk", craft = "icon-craft",
 	rep = "icon-rep", pvp = "icon-achieve", container = "icon-use", world = "icon-explore",
-	flight = "icon-fly", inn = "icon-sethome", middle = "icon-explore",
+	flight = "icon-fly", inn = "icon-sethome", middle = "icon-explore", farm = "icon-goto",
 }
 
 -- The client's colours, for a client (or preview) without the API.
@@ -393,6 +396,11 @@ local function questMark(s)
 	return s.kind == "quest" and NQ and NQ.Mark(s.id) or ""
 end
 
+function LK.ItemStatus(kind, id, status)
+	if status == "nosource" and kind == "item" and Farming.HasMethods(id) then return nil end
+	return status
+end
+
 -- One result on a row: icon (the item's own, else the kind's glyph), the
 -- name in its colour (a chip saying why when it cannot be got: the name keeps
 -- its full colour), the subtitle right. note: the right-hand text.
@@ -413,8 +421,9 @@ local function paintResult(r, res, note, width, on)
 	end
 	r.Title:SetText(localTitle(res.kind, res.id, res.title or tostring(res.id)) .. questMark(res))
 	paintName(r.Title, res.kind, res.quality)
-	local blocked = STATUS_TEXT[res.status] ~= nil
-	local chipW = paintStatus(r.Status, res.status)
+	local status = LK.ItemStatus(res.kind, res.id, res.status)
+	local blocked = STATUS_TEXT[status] ~= nil
+	local chipW = paintStatus(r.Status, status)
 	W.Color(r.Sub, "textMuted")
 	r.Sub:SetText(note or "")
 	local room = width - TEXT_X * 2 - (note and note ~= "" and (r.Sub:GetStringWidth() + 16) or 0) - (blocked and (chipW + 8) or 0)
@@ -495,11 +504,42 @@ local function setStatus(text)
 	end
 end
 
+-- Farming methods are prepended only for display. Ordinary Codex source
+-- indices stay the same when passed back to Lookup.Guide.
+function LK.FarmingSources(selection, list)
+	local methods = selection.kind == "item" and selection.status ~= "retired" and Farming.Sources(selection.id)
+	if not methods then return list end
+	for i, row in ipairs(list or {}) do
+		methods[#methods + 1] = setmetatable({ sourceIndex = i }, { __index = row })
+	end
+	return methods
+end
+
+function LK.TakeSource(i)
+	local row = i and details and details.psSources and details.psSources[i]
+	if not row then return end
+	if row.farm then
+		local session = ns.Nav.Farming()
+		if session and session.route == row.farm then
+			return ns.Nav.StopFarm()
+		end
+		if Farming.Start(row) then
+			ns.Set("ui.shown", true)
+			if shell then shell:Hide() end
+			return true
+		end
+		setStatus(L["Farming is unavailable while another arrow has control."])
+		LK.Render()
+	elseif row.sourceIndex or row.guideable then
+		return LK.Guide(row.sourceIndex or i)
+	end
+end
+
 -- Open a guide (curated or built) for the selection; source index i, else
 -- the best one.
 function LK.Guide(i)
 	-- Nothing leads to what cannot be got.
-	if not sel or STATUS_TEXT[sel.status] then return nil end
+	if not sel or STATUS_TEXT[LK.ItemStatus(sel.kind, sel.id, sel.status)] then return nil end
 	local Lk = ns.Lookup
 	if not (Lk and Lk.Guide) then return nil end
 	local gid, reason = Lk.Guide(sel.kind, sel.id, i)
@@ -550,11 +590,14 @@ function LK.Activate()
 	if sel.kind == "guide" then
 		LK.OpenGuide(sel.id)
 	elseif sourceSel then
-		LK.Guide(sourceSel)
+		LK.TakeSource(sourceSel)
 	elseif details and details.psPrimaryAction then
 		details.psPrimaryAction()
-	elseif sel.kind == "zone" and not (LK.detail and LK.detail.primary) then
-		-- A continent or a battleground: nothing to guide to, and the note says so.
+	elseif LK.detail and not LK.detail.primary and LK.detail.sources and LK.detail.sources[1] and LK.detail.sources[1].farm then
+		LK.TakeSource(1)
+	elseif LK.detail and not LK.detail.primary
+		and (sel.kind == "zone" or (sel.kind == "item" and Farming.HasMethods(sel.id))) then
+		-- An informational page has no default navigation action.
 		return
 	else
 		LK.Guide(nil)
@@ -586,7 +629,7 @@ local function sourceRowClick(self, button)
 end
 
 local function sourceRowDouble(self)
-	if self.psIndex then LK.Guide(self.psIndex) end
+	if self.psIndex then LK.TakeSource(self.psIndex) end
 end
 
 local function sourceRow(i)
@@ -619,7 +662,7 @@ local function sourceRow(i)
 	r.Facts:SetPoint("TOPLEFT", r, "TOPLEFT", 30, -43)
 	-- Why this character cannot use it yet, under the facts.
 	r.Why = W.Text(r, "small", "warning")
-	r.Guide = W.Button(r, L["Guide"], function(b) LK.Guide(b:GetParent().psIndex) end, { height = 24, icon = "icon-goto" })
+	r.Guide = W.Button(r, L["Guide"], function(b) LK.TakeSource(b:GetParent().psIndex) end, { height = 24, icon = "icon-goto" })
 	r.Guide:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -8, 8)
 	r.Guide.psTip = L["Build a guide to this source and open it in a new tab."]
 	r:SetScript("OnClick", sourceRowClick)
@@ -908,6 +951,7 @@ end
 
 local function emptyDetails(title, note)
 	local d = details
+	d.psSources = nil
 	d.psArt = ZoneArt.Paint(d.Art, nil, nil, nil, 1)
 	for _, p in ipairs({ d.Well, d.Title, d.Sub, d.Status, d.Head, d.Scroll, d.Note, d.Primary, d.Secondary }) do p:Hide() end
 	d.Well.psItem = nil
@@ -934,6 +978,17 @@ local function selectionSources(s)
 	return detailCache.list, detailCache.entity
 end
 
+function LK.SourceButton(button, row)
+	local farm = row.farm and ns.Nav.Farming()
+	local text = L["Guide"]
+	if row.farm then
+		text = farm and farm.route == row.farm and L["Stop farming"] or L["Farm this"]
+	end
+	W.SetButtonText(button, text)
+	button.psTip = text == L["Farm this"] and row.actionTip
+		or (not row.farm and L["Build a guide to this source and open it in a new tab."]) or nil
+end
+
 local function renderDetails(loaded, reason)
 	local d = details
 	if not sel then
@@ -954,8 +1009,8 @@ local function renderDetails(loaded, reason)
 	local g = s.kind == "guide" and guideHeader(s.id) or nil
 	local title = s.kind == "guide" and (g and g.title) or localTitle(s.kind, s.id, entity and (entity.name or entity.title)) or s.title or tostring(s.id)
 	local quality = entity and entity.quality or s.quality
-	local status = entity and entity.status or s.status
-	s.status = status
+	s.status = entity and entity.status or s.status
+	local status = LK.ItemStatus(s.kind, s.id, s.status)
 	-- A page the player opened joins the recent lookups.
 	if s.remember then
 		s.remember = nil
@@ -1087,6 +1142,8 @@ local function renderDetails(loaded, reason)
 		else
 			note = format(L["Builds a guide to %s, the best source for you, and opens it in a new tab."], list[best].label or "?")
 		end
+	elseif s.kind == "item" and ns.Farming.HasMethods(s.id) and not (list and #list > 0) then
+		-- The methods have their own actions.
 	elseif list and #list > 0 then
 		primary, enabled = L["Guide me"], false
 		note = L["No source is open to this character yet. Pick one above to be guided anyway."]
@@ -1131,6 +1188,8 @@ local function renderDetails(loaded, reason)
 	local bottom = DPAD + (primary and (32 + 12) or 0) + noteH + 4
 
 	-- Sources.
+	list = LK.FarmingSources(s, list)
+	d.psSources = list
 	local rowsShown = {}
 	if list and (s.kind ~= "zone" or #list > 0) then
 		d.Head.Text:SetText(headText(s.kind))
@@ -1169,8 +1228,8 @@ local function renderDetails(loaded, reason)
 			r.Travel.psTip = nil
 			r.Detail:SetText(row.detail or "")
 			W.Color(r.Detail, open and "textDim" or "textMuted")
-			local facts = sourceFacts(row)
-			local why = not open and (row.whyText or L["Not open to this character"]) or nil
+			local facts = row.facts or sourceFacts(row)
+			local why = row.warning or (not open and (row.whyText or L["Not open to this character"]) or nil)
 			r.Facts:SetText(facts or "")
 			r.Facts:SetShown(facts ~= nil)
 			r.Why:SetText(why or "")
@@ -1179,17 +1238,22 @@ local function renderDetails(loaded, reason)
 			r.Why:SetShown(why ~= nil)
 			r.Why:ClearAllPoints()
 			r.Why:SetPoint("TOPLEFT", r, "TOPLEFT", 30, facts and -59 or -43)
-			local guideBtn = on and row.guideable and not blocked and true or false
+			local guideBtn = (row.farm or (on and row.guideable)) and not blocked and true or false
+			if guideBtn then LK.SourceButton(r.Guide, row) end
 			r.Guide:SetShown(guideBtn)
 			local textW = cw - 30 - 10
-			local detailW = guideBtn and (textW - r.Guide:GetWidth() - 8) or textW
+			local detailW = guideBtn and not row.farm and (textW - r.Guide:GetWidth() - 8) or textW
 			r.Label:SetWidth(max(60, min(textW - r.Travel:GetStringWidth() - 12, floor(r.Label:GetStringWidth() + 1))))
 			r.Detail:SetWidth(max(60, min(detailW, floor(r.Detail:GetStringWidth() + 1))))
 			r.Facts:SetWidth(max(60, min(detailW, floor(r.Facts:GetStringWidth() + 1))))
 			r.Why:SetWidth(max(60, min(detailW, floor(r.Why:GetStringWidth() + 1))))
 			local lines = 2 + (facts and 1 or 0) + (why and 1 or 0)
 			local h = 27 + (lines - 2) * 16 + 11 + 9
-			if guideBtn then h = max(h, 27 + 24 + 8) end
+			if row.farm then
+				h = h + 24
+			elseif guideBtn then
+				h = max(h, 27 + 24 + 8)
+			end
 			r:SetHeight(h)
 			r:SetWidth(cw)
 			r:ClearAllPoints()
@@ -1197,12 +1261,16 @@ local function renderDetails(loaded, reason)
 			local tip = {}
 			if row.zone or row.map then tip[#tip + 1] = (row.zone or UI.MapName(row.map) or "") .. ((row.x and row.y) and format("  %.1f, %.1f", row.x, row.y) or "") end
 			if row.travel then tip[#tip + 1] = format(L["About %s from here"], LK.Travel(row.travel)) end
-			tip[#tip + 1] = (row.guideable and not blocked) and L["Select it, then Guide; or double-click."] or L["No guide can lead here."]
+			if row.tip then tip[#tip + 1] = row.tip end
+			if row.warning then tip[#tip + 1] = row.warning end
+			if not row.farm and (row.sourceIndex or row.guideable or row.type ~= "craft") then
+				tip[#tip + 1] = (row.guideable and not blocked) and L["Select it, then Guide; or double-click."] or L["No guide can lead here."]
+			end
 			r.psTipTitle = row.label
 			r.psTip = table.concat(tip, "\n")
 			r:Show()
 			cy = cy + h + 2
-			rowsShown[i] = { label = row.label, detail = row.detail, travel = r.Travel:GetText(), facts = facts, why = why, available = open, guide = guideBtn }
+			rowsShown[i] = { label = row.label, detail = row.detail, travel = r.Travel:GetText(), facts = facts, why = why, available = open, guide = guideBtn, farm = row.farm and r.Guide.Label:GetText() or nil }
 		end
 		for i = #list + 1, #d.Rows do d.Rows[i]:Hide() end
 		if #list == 0 then
@@ -1340,7 +1408,7 @@ local cache = {}
 local function current()
 	if cache.query == query and cache.kind == kind and cache.gen == LK.gen then return cache end
 	local all, counts, list = {}, {}, {}
-	if query ~= "" then
+	if query ~= "" and not PROFESSION[kind] then
 		all, counts = search(query, nil, { perKind = GROUP_MAX, limit = GROUP_MAX * #kinds(), subtitles = false })
 		if kind == "all" then
 			list = all
@@ -1359,7 +1427,7 @@ end
 -- The next page of the shown kind.
 function LK.More()
 	local c = current()
-	if kind == "all" or query == "" then return end
+	if kind == "all" or PROFESSION[kind] or query == "" then return end
 	local more = search(query, { [kind] = true }, { perKind = PAGE, limit = PAGE, offset = #c.list, subtitles = false })
 	for _, res in ipairs(more) do c.list[#c.list + 1] = res end
 	LK.Render()
@@ -1371,7 +1439,13 @@ end
 local NAV_MAX = 10
 function LK.Nav()
 	local c = current()
-	local items = { { key = "all", label = L["Everything"], icon = "search", count = query ~= "" and c.total or nil } }
+	local items = {
+		{ key = "all", label = L["Everything"], icon = "search", count = query ~= "" and not PROFESSION[kind] and c.total or nil },
+	}
+	if Farming.Enabled() then
+		items[#items + 1] = { key = "tailoring", label = PROFESSION.tailoring, icon = "icon-craft" }
+		items[#items + 1] = { key = "enchanting", label = PROFESSION.enchanting, icon = "icon-craft" }
+	end
 	for _, k in ipairs(kinds()) do
 		local n = c.counts[k.key] or 0
 		if (n > 0 and #items <= NAV_MAX) or (k.key == kind and query ~= "") then
@@ -1465,7 +1539,7 @@ function LK.Render()
 	-- No tabs, so no tab row: the keys live in each row's tooltip. The row
 	-- comes back only to say why the Codex is not there to search (not while
 	-- it simply waits for the first search).
-	local status = not loaded and reason ~= nil and reason ~= "notloaded" and reasonShort(reason) or nil
+	local status = not PROFESSION[kind] and not loaded and reason ~= nil and reason ~= "notloaded" and reasonShort(reason) or nil
 	shell.psKeepTabRow = status ~= nil
 	W.ShellTabs(shell, nil)
 	shell.psKeepTabRow = nil
@@ -1475,11 +1549,11 @@ function LK.Render()
 	end
 
 	-- The header: what the list holds.
-	local title = (kind == "all" or query == "") and L["Lookup"] or kindLabel(kind)
+	local title = PROFESSION[kind] or ((kind == "all" or query == "") and L["Lookup"] or kindLabel(kind))
 	local subtitle
-	if query == "" then
+	if not PROFESSION[kind] and query == "" then
 		subtitle = L["Every guide, item, mount, NPC, quest and place, and where to get it."]
-	else
+	elseif not PROFESSION[kind] then
 		local n = kind == "all" and total or (counts[kind] or #list)
 		subtitle = n == 1 and format(L["1 result for %s"], LQ .. query .. RQ) or format(L["%d results for %s"], n, LQ .. query .. RQ)
 	end
@@ -1496,7 +1570,7 @@ function LK.Render()
 	end
 	local function row(res)
 		local tip
-		if STATUS_TEXT[res.status] then
+		if STATUS_TEXT[LK.ItemStatus(res.kind, res.id, res.status)] then
 			tip = L["Shown for reference: nothing leads to it."]
 		elseif res.kind == "guide" then
 			tip = L["Double-click or press Enter to open it in a new tab."]
@@ -1511,7 +1585,12 @@ function LK.Render()
 		entries[#entries + 1] = { t = "action", y = y, text = text, glyph = glyph, act = act, tip = tip }
 		y = y + ROW_H
 	end
-	if query == "" then
+	if PROFESSION[kind] then
+		for _, group in ipairs(Farming.Browse(kind)) do
+			folder(group.label)
+			for _, item in ipairs(group.items) do row(item) end
+		end
+	elseif query == "" then
 		-- No search: the recent lookups, never a data set.
 		local recent = LK.Recent()
 		if #recent > 0 then
@@ -1545,7 +1624,9 @@ function LK.Render()
 	end
 
 	local empty
-	if reason == "loading" and #list == 0 then
+	if PROFESSION[kind] then
+		-- Browsing is available independently of Codex search.
+	elseif reason == "loading" and #list == 0 then
 		empty = L["Loading the Codex\226\128\166"]
 	elseif query == "" then
 		empty = loaded and L["Type a name in the search box: a mount you saw, an item you want, an NPC or a quest."]
@@ -1598,6 +1679,7 @@ local function setQuery(text)
 	text = text or ""
 	if text == query then return end
 	query = text
+	if PROFESSION[kind] then kind = "all" end
 	LK.message = nil
 	if not (root and root:IsVisible()) then return end
 	W.ScrollTo(results, 0)
@@ -1633,11 +1715,23 @@ end
 function LK.Query() return query end
 
 function LK.SetKind(k)
+	cancelPending()
+	local old = kind
 	kind = k or "all"
+	if PROFESSION[kind] and not Farming.Enabled() then kind = "all" end
+	if old ~= kind and (PROFESSION[old] or PROFESSION[kind]) then
+		sel, sourceSel = nil, nil
+		LK.message = nil
+	end
+	local P = UI.Picker
+	if PROFESSION[kind] and P and P.Query and P.Query() ~= "" then
+		query = ""
+		P.SetQuery("")
+	end
 	if root and root:IsVisible() then
 		W.ScrollTo(results, 0)
 		refresh()
-		if query ~= "" then selectFirst() end
+		if PROFESSION[kind] or query ~= "" then selectFirst() end
 	end
 end
 
@@ -1776,7 +1870,7 @@ function UI.ShowLookup(opts)
 	cancelPending()
 	opening = false
 	refresh()
-	if not sel and query ~= "" then selectFirst() end
+	if not sel and (PROFESSION[kind] or query ~= "") then selectFirst() end
 	if P.search then P.search:SetFocus() end
 end
 
@@ -1810,9 +1904,14 @@ ns.On("PACKS_CHANGED", guidesChanged)
 ns.On("SETTING_CHANGED", function(path)
 	if path == "behavior.suggestFrom" or path == "behavior" or path == "" then guidesChanged() end
 	if path == "ui.newInForever" then LK.Render() end
+	if path == "" or path == "lookup" or path == "lookup.enabled" or path == "lookup.farming" then
+		stale()
+		if PROFESSION[kind] and not Farming.Enabled() then LK.SetKind("all") else refresh() end
+	end
 end)
 -- Quality colours are lifted against the ground and the icon's hairline is
 -- set by hand: a scheme change paints them again.
+ns.On("NAV_FARM", function() LK.Render() end)
 Theme.OnChanged(function() LK.Render() end)
 
 ---------------------------------------------------------------------------

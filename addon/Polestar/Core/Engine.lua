@@ -12663,6 +12663,9 @@ end
 -- Evaluate the loaded tab. Only the active tab announces step and waypoint
 -- changes; background tabs keep their state for GetTabs and automation.
 local function evaluateLoaded(active)
+	-- A farming detour holds the visible step, including a step the player
+	-- paged to. The underlying tab is untouched when farming is stopped.
+	if active and ns.Nav and ns.Nav.Farming and ns.Nav.Farming() then return end
 	if not guide then
 		current, computed, pin = nil, nil, nil
 		if active and waypoint ~= nil then
@@ -20394,6 +20397,7 @@ end
 -- skipped step. What the skip stored besides the step (Own.skipStore) goes
 -- with its undo.
 function Engine.Skip()
+	if ns.Nav and ns.Nav.StopFarm then ns.Nav.StopFarm() end
 	if not (guide and current) then return nil end
 	refreshPlayer()
 	placing = nil
@@ -20456,6 +20460,7 @@ end
 -- the window's undo of it (PLAYER_SKIPPED_STEP) brings them all back.
 -- Returns how many steps it skipped.
 function Engine.SkipUpTo(t, keep)
+	if ns.Nav and ns.Nav.StopFarm then ns.Nav.StopFarm() end
 	if not (guide and computed) or type(t) ~= "number" or not guide.steps[t] or t <= computed then return 0 end
 	refreshPlayer()
 	placing = nil
@@ -20626,6 +20631,7 @@ end
 -- that changes nothing (the counterpart of Prev); reaching the live step
 -- hands back to it.
 function Engine.Next()
+	if ns.Nav and ns.Nav.StopFarm then ns.Nav.StopFarm() end
 	if not (guide and current) then return end
 	refreshPlayer()
 	placing = nil
@@ -20639,6 +20645,7 @@ end
 -- Look at step i: a jump back or ahead that changes nothing, except that a
 -- skipped step jumped to is open again.
 function Engine.Goto(i)
+	if ns.Nav and ns.Nav.StopFarm then ns.Nav.StopFarm() end
 	if not guide or type(i) ~= "number" or not guide.steps[i] then return end
 	refreshPlayer()
 	if not Own.lookable(i) then return end
@@ -20663,6 +20670,7 @@ end
 -- Goto's, but it never un-skips the step, so Next walks the same steps
 -- forward and hands back to the live step where Prev started.
 function Engine.Prev()
+	if ns.Nav and ns.Nav.StopFarm then ns.Nav.StopFarm() end
 	if not guide then return end
 	refreshPlayer()
 	placing = nil

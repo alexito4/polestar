@@ -231,7 +231,8 @@ local override    -- point picked with Nav.SetTarget, kept until the step change
 local dismissed   -- engine waypoint hidden by ClearTarget until the Engine moves on
 local hold        -- point held with Nav.Hold (the way back to your corpse), over everything until Nav.Unhold
 local NOTHING = {} -- the hold of Nav.HoldNothing: no target at all until Nav.Unhold
-local target      -- what we guide to: hold, else override, else engine waypoint
+local farm        -- session-only route and current waypoint
+local target      -- what we guide to: hold, farm, override, then engine waypoint
 local tC, tX, tY  -- target in world space (nil until resolvable)
 local tZ         -- its height: the target's `z` (a guide goal, candidate or spawn area at an NPC or object), else nil
 local tDock      -- true when (tX, tY, tZ) is a ship's boarding spot the goal was moved to (dockPoint), else nil
@@ -358,7 +359,7 @@ local function sameAreaGoal(a, b)
 end
 
 local function apply(shouldAnnounce)
-	local new = hold or override or engineTarget() or nil
+	local new = hold or (farm and farm.target) or override or engineTarget() or nil
 	if new == NOTHING then new = nil end
 	-- Held: a step, the guide's waypoint or a picked point changing under the
 	-- hold changes nothing shown (no replan, no second chime) until Nav.Unhold.
@@ -379,6 +380,36 @@ local function apply(shouldAnnounce)
 	if shouldAnnounce then announce() end
 end
 
+-- A farming route uses the usual arrow, travel planner and map waypoint.
+-- Death's hold can temporarily take over without losing the lap.
+function Nav.Farming() return farm end
+
+function Nav.StopFarm()
+	if not farm then return false end
+	farm = nil
+	apply(true)
+	ns.Fire("NAV_FARM", nil)
+	return true
+end
+
+local function aimFarm()
+	local route, point = farm.route, farm.route.points[farm.index]
+	farm.target = {
+		map = route.map, x = point[1], y = point[2], f = farm.frame, label = farm.name,
+		kind = "manual", r = Nav.DEFAULT_RADIUS, warning = route.warning,
+	}
+	apply(true)
+end
+
+function Nav.StartFarm(route, name, frame)
+	if hold or Nav.SayHandedOff() then return false end
+	-- Keep the previous arrow state under the detour so stopping can restore it.
+	farm = { route = route, name = name, frame = frame, index = 1 }
+	aimFarm()
+	ns.Fire("NAV_FARM", farm)
+	return true
+end
+
 -- `stop`: what stands there, as Shortest Path Forever's stop kinds name it
 -- ("dungeon", "trainer", "innkeeper", "flightmaster"; Nav/Handoff.lua), optional.
 -- `z`: the height of the NPC or object there (a guide goal's or candidate's
@@ -388,6 +419,7 @@ end
 function Nav.SetTarget(map, x, y, label, f, stop, z, warning)
 	map, x, y = tonumber(map), tonumber(x), tonumber(y)
 	if not (map and x and y) then return false end
+	Nav.StopFarm()
 	local Engine = ns.Engine
 	override = {
 		map = map, x = x, y = y, f = f,
@@ -447,6 +479,7 @@ end
 -- Drops the override; the engine's waypoint stays dismissed until the Engine
 -- announces a different one or the step changes.
 function Nav.ClearTarget()
+	Nav.StopFarm()
 	override = nil
 	dismissed = engineWp ~= nil
 	apply(true)
@@ -455,6 +488,7 @@ end
 -- Drops the override only: the engine's waypoint (if any) is guided to again.
 -- No-op without an override.
 function Nav.ReleaseTarget()
+	if Nav.StopFarm() then return end
 	if not override then return end
 	override = nil
 	apply(true)
@@ -465,7 +499,7 @@ function Nav.GetTarget()
 end
 
 function Nav.IsOverride()
-	return override ~= nil and target == override
+	return target ~= nil and (target == override or (farm and target == farm.target)) or false
 end
 
 -- A point of your own that moves (a party member followed, Quests/Party.lua):
@@ -476,7 +510,7 @@ end
 -- again. False when `t` is not the arrow's own target.
 function Nav.MoveTarget(t, map, x, y)
 	map, x, y = tonumber(map), tonumber(x), tonumber(y)
-	if not (t and map and x and y and Nav.IsOverride() and target == t) then return false end
+	if not (t and map and x and y and override == t and target == t) then return false end
 	t.map, t.x, t.y = map, x, y
 	resolve()
 	local T = Nav.travel
@@ -544,7 +578,7 @@ end
 -- `label`: what it is ("Repair", "Dungeon"). -> the trip, or nil when `t`
 -- is not the arrow's own waypoint.
 function Nav.StartTrip(t, name, label, ends)
-	if not (t and Nav.IsOverride() and target == t) then return nil end
+	if not (t and override == t and target == t) then return nil end
 	trip = { target = t, name = name or t.label, label = label, ends = ends == "instance" and "instance" or "arrive", inside = inInstance() }
 	ns.Fire("NAV_TRIP", trip)
 	return trip
@@ -552,6 +586,7 @@ end
 
 -- The trip under way: { target, name, label, ends, inside }, or nil.
 function Nav.Trip()
+	if farm then return nil end
 	if trip and not (Nav.IsOverride() and target == trip.target) then trip = nil end
 	return trip
 end
@@ -571,6 +606,7 @@ end
 -- Any point picked by hand lets go, a trip as its banner's link ends it (the
 -- arrow's menu, the journey's header). False when the arrow is the guide's.
 function Nav.BackToGuide()
+	if Nav.StopFarm() then return true end
 	if Nav.EndTrip() then return true end
 	if not Nav.IsOverride() then return false end
 	Nav.ReleaseTarget()
@@ -1132,17 +1168,26 @@ end
 
 ns.On("WAYPOINT_CHANGED", function(wp)
 	-- Another target took over: the trip is over, without a word.
-	if trip and not Nav.Trip() then ns.Fire("NAV_TRIP", nil) end
+	if trip and not farm and not Nav.Trip() then ns.Fire("NAV_TRIP", nil) end
 	if firing then return end -- our own announcement
 	if dismissed and not samePoint(wp, engineWp) then dismissed = false end
 	engineWp = wp
-	if override then return end
+	if override or farm then return end
 	pendingStep = false
 	apply(false)
 end)
 
 -- There: a trip to a place goes back to the guide, after the arrival is drawn.
 ns.On("NAV_ARRIVED", function(t)
+	local session = farm
+	if session and session.target == t then
+		ns.After(0, function()
+			if farm ~= session or target ~= t then return end
+			session.index = session.index % #session.route.points + 1
+			aimFarm()
+		end)
+		return
+	end
 	if not (trip and trip.target == t and trip.ends == "arrive") then return end
 	ns.After(0, function()
 		if trip and trip.target == t then Nav.EndTrip(true) end
@@ -1150,7 +1195,10 @@ ns.On("NAV_ARRIVED", function(t)
 end)
 
 local function stepMoved()
-	if override == nil and not dismissed then return end
+	local farming = farm ~= nil
+	farm = nil
+	if override == nil and not dismissed and not farming then return end
+	if farming then ns.Fire("NAV_FARM", nil) end
 	override, dismissed = nil, false
 	if pendingStep then return end
 	pendingStep = true
@@ -1175,7 +1223,7 @@ ns.On("POLESTAR_HIDDEN", function() Nav.Refresh() end) -- the arrow and its trav
 -- Paused or resumed: the Engine's waypoint goes or comes back (a hold or
 -- a picked point over it stays as it is: no second chime).
 ns.On("POLESTAR_PAUSED", function()
-	if not (hold or override) and engineTarget() ~= target then apply(true) end
+	if not (hold or override or farm) and engineTarget() ~= target then apply(true) end
 	Nav.Refresh()
 end)
 

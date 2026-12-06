@@ -529,7 +529,7 @@ function Prompts.MenuItems()
 		end
 	end
 	if Nav.IsOverride() then
-		items[#items + 1] = { text = L["Back to the guide"], icon = "chevron-left", onClick = function() Nav.BackToGuide() end }
+		items[#items + 1] = { text = Nav.Farming() and L["Stop farming"] or L["Back to the guide"], icon = "chevron-left", onClick = function() Nav.BackToGuide() end }
 	end
 	return items[1] and items or nil
 end
