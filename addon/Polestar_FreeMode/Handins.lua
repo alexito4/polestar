@@ -35,7 +35,7 @@ local function collect(ids, zone)
 		-- hand-in destinations for this character.
 		local at = ns.RoutePlan.Ender(id, zone)
 		if at then
-			local key = table.concat({ at.npc and "npc" or "object", at.npc or at.object, at.map, at.x, at.y, at.f or "l" }, ":")
+			local key = ns.RoutePlan.RecipientKey(at)
 			local stop = byKey[key]
 			if not stop then
 				stop = { key = key, at = at, inP = at, outP = at, deps = {}, quests = {} }

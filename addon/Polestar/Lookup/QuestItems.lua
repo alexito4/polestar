@@ -6,6 +6,7 @@ local Bag = {}
 ns.QuestBag = Bag
 
 local KIND = "bagquests"
+local plans = {}
 local priority = { ready = 1, finish = 2, start = 3, leftover = 4, keep = 5, unknown = 6 }
 
 local function readyQuests()
@@ -141,14 +142,24 @@ local function handIn(q)
 	else
 		goal.note = L["Where it is turned in is not known"]
 	end
-	return { title = title, goals = { goal } }
+	return { title = to and to.name or title, goals = { goal } }, to
+end
+
+local function routeSteps(stops, order, missing)
+	local steps = {}
+	for _, i in ipairs(order) do
+		for _, step in ipairs(stops[i].steps) do steps[#steps + 1] = step end
+	end
+	if #missing > 0 then steps[#steps + 1] = note(L["No route data for %s. Check these quests manually."]:format(table.concat(missing, ", "))) end
+	if #steps == 0 then steps[1] = note(L["No quests from this selection remain."]) end
+	return steps
 end
 
 local function build(id)
-	local steps = {}
 	if not ns.IsLoggedIn() then return { title = TITLE, steps = { note(L["Waiting for your quest log."]) } } end
+	local route = ns.RoutePlan
 	local ready, player, from = readyQuests(), Lookup.PlayerInfo(), ns.PlayerPoint()
-	local seen, missing, nextHandin, work = {}, {}, {}, {}
+	local seen, missing, nextHandin, work, stops, byRecipient = {}, {}, {}, {}, {}, {}
 	for part in tostring(id):gmatch("[^-]+") do
 		local kind, raw = part:match("^([la])(%d+)$")
 		if not kind then return nil, "unknown" end
@@ -161,29 +172,83 @@ local function build(id)
 		end
 	end
 	for _, q in ipairs(nextHandin) do
-		if not seen[q] then steps[#steps + 1], seen[q] = handIn(q), true end
+		if not seen[q] then
+			local step, at = handIn(q)
+			local key = at and route.RecipientKey(at)
+			local i = key and byRecipient[key]
+			if i then
+				local goals = stops[i].steps[1].goals
+				goals[#goals + 1] = step.goals[1]
+			else
+				i = #stops + 1
+				stops[i] = { inP = at, outP = at, deps = {}, steps = { step } }
+				if key then byRecipient[key] = i end
+			end
+			seen[q] = i
+		end
 	end
 	for _, task in ipairs(work) do
 		if not seen[task.quest] then
 			local group = Lookup.QuestItemSteps(task.quest, player, from, task.held)
 			if group then
+				-- Keep the chain in its authored order. A quest another group
+				-- already owns becomes a dependency of this stop.
+				local i, deps, groupSteps, first, last = #stops + 1, {}, {}, nil, nil
 				for _, step in ipairs(group) do
-					local last = step.goals[#step.goals]
-					local q = last and last.quest
-					if not q or not seen[q] then steps[#steps + 1] = step end
-					if q then seen[q] = true end
+					local turnin = step.goals[#step.goals]
+					local q = turnin and turnin.quest
+					local dep = q and seen[q]
+					if not dep then
+						groupSteps[#groupSteps + 1] = step
+						if q then seen[q] = i end
+						for _, goal in ipairs(step.goals) do
+							if goal.map and goal.x and goal.y and not goal.optional then first, last = first or goal, goal end
+						end
+					elseif dep ~= i then
+						deps[#deps + 1] = dep
+					end
 				end
+				stops[i] = { inP = first, outP = last, deps = deps, steps = groupSteps }
 			else
 				missing[#missing + 1] = questTitle(task.quest)
 			end
 		end
 	end
-	if #missing > 0 then steps[#steps + 1] = note(L["No route data for %s. Check these quests manually."]:format(table.concat(missing, ", "))) end
-	if #steps == 0 then steps[1] = note(L["No quests from this selection remain."]) end
-	return { title = TITLE, steps = steps }
+	local order = route.OrderStops(stops, from)
+	plans[id] = { stops = stops, from = from, missing = missing }
+	return { title = TITLE, steps = routeSteps(stops, order, missing) }
 end
 
 Lookup.RegisterPlanner(KIND, build)
+
+local function refine(id, gid)
+	local plan, E = plans[id], ns.Engine
+	plans[id] = nil
+	if not (plan and plan.from and #plan.stops > 1 and ns.Nav and ns.Nav.EstimateTravelCooperative) then return end
+	for _, stop in ipairs(plan.stops) do if not stop.inP then return end end
+	if not ns.HandinRoute then ns.Data.Pack("Polestar_FreeMode") end
+	if not ns.HandinRoute then return end
+	-- The provisional order is immediately usable. Refine while its initial
+	-- state is still current, so taking or handing in a quest mid-plan cannot
+	-- publish a route from before that change.
+	local guide, first, attempt = ns.Guides.Get(gid), nil, {}
+	for _, t in ipairs(E.TabLiveSteps()) do if t.guide == guide then first = t.live; break end end
+	if not first then return end
+	for part in id:gmatch("[^-]+") do
+		local q = tonumber(part:sub(2))
+		attempt[q] = { C.IsOnQuest(q), C.IsQuestReadyForTurnIn(q), C.IsQuestCompleted(q) }
+	end
+	ns.HandinRoute.Refine(plan.stops, plan.from, function()
+		if ns.Guides.Get(gid) ~= guide then return false end
+		for q, state in pairs(attempt) do
+			if C.IsOnQuest(q) ~= state[1] or C.IsQuestReadyForTurnIn(q) ~= state[2] or C.IsQuestCompleted(q) ~= state[3] then return false end
+		end
+		for _, t in ipairs(E.TabLiveSteps()) do if t.guide == guide then return t.live == first end end
+		return false
+	end, function(order)
+		E.ReplaceSteps(gid, routeSteps(plan.stops, order, plan.missing))
+	end)
+end
 
 function Bag.Start(selected)
 	local rows, seen, ids = Bag.Rows(), {}, {}
@@ -199,8 +264,14 @@ function Bag.Start(selected)
 	end
 	if #ids == 0 then return nil, "nothing" end
 	table.sort(ids)
-	local gid, why = Lookup.Guide(KIND, table.concat(ids, "-"))
-	if gid then ns.Fire("SHOW_FRAME") end
+	local id = table.concat(ids, "-")
+	local gid, why = Lookup.Guide(KIND, id)
+	if gid then
+		refine(id, gid)
+		ns.Fire("SHOW_FRAME")
+	else
+		plans[id] = nil
+	end
 	return gid, why
 end
 
@@ -210,14 +281,17 @@ ns.OnLogin(function()
 	ns.After(0, function()
 		local E = ns.Engine
 		if not (E and E.TabIds) then return end
-		local changed = false
+		local rebuilt = {}
 		for gid in pairs(E.TabIds()) do
 			local kind, id = Lookup.ParseGuideId(gid)
 			if kind == KIND then
 				local def = Lookup.BuildGuide(kind, id)
-				if def and ns.RegisterGuide(def) then changed = true end
+				if def and ns.RegisterGuide(def) then rebuilt[id] = gid end
 			end
 		end
-		if changed then ns.Fire("PACKS_CHANGED") end
+		if next(rebuilt) then
+			ns.Fire("PACKS_CHANGED")
+			for id, gid in pairs(rebuilt) do refine(id, gid) end
+		end
 	end)
 end)
