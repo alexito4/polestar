@@ -1,6 +1,6 @@
 -- Make room in the quest log: a small window listing the quests in the log
--- that no open route needs (RoutePlan.Unneeded: no tab's route nor a dungeon
--- open in a tab hands them in, or grey), each with its reason (what it is
+-- suggested for cleanup (RoutePlan.Cleanup protects quests in open guides),
+-- each with its reason (what it is
 -- worth, RoutePlan.Worth, where known) and its own Abandon button. A press asks
 -- through the game's own confirmation (Compat.AskAbandonQuest); nothing is
 -- ever abandoned without it. Opened by the guide window's full-log notice
@@ -12,7 +12,7 @@
 -- (RoutePlan.Carried(true); the Make room list's own button switches to it
 -- while it has any, and back): every finished quest in the log, each
 -- with who takes it and where (RoutePlan.Ender) and what it gives now; a
--- grey one says so and keeps its Abandon button. "Guide me" opens a hand-in
+-- grey one outside the open guides keeps its Abandon button. "Guide me" opens a hand-in
 -- guide for all of them (Lookup/Handins.lua, planner kind "carried", id
 -- "log": grouped enders in an estimated travel order, unknown locations
 -- kept for manual hand-in).
@@ -204,6 +204,10 @@ local function row(i)
 	r.Why:SetJustifyH("LEFT")
 	r.Why:SetWordWrap(false)
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
+		if ns.RoutePlan.OpenGuideQuests()[self.psQuest] then
+			UI.LayoutQuestRoom()
+			return
+		end
 		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
 	end, { ghost = true, danger = true, height = 24 })
 	r.Abandon:SetPoint("RIGHT", r, "RIGHT", 0, 0)
@@ -324,7 +328,7 @@ function UI.LayoutQuestRoom()
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif elsewhere then
 			F.Hint:SetText(#list == 0 and L["The route hands in every finished quest in your log."]
-				or L["Finished, and the route ahead never hands these in: here is who takes each. Guide me leads you to them, nearest first. A grey one gives almost no XP any more: abandon it if you won't pass by."])
+				or L["Guide me routes your finished quests, nearest first. Quests in open guides are kept."])
 		elseif #list == 0 then
 			F.Hint:SetText(L["No quests in your log are ready to hand in."])
 		else
@@ -332,19 +336,20 @@ function UI.LayoutQuestRoom()
 		end
 	else
 		F.Title:SetText(L["Make room in your quest log"])
-		list = ns.RoutePlan.Unneeded()
+		list = ns.RoutePlan.Cleanup()
 		if list == nil then
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif #list == 0 then
-			F.Hint:SetText(L["The route hands in every quest in your log."])
+			F.Hint:SetText(L["No quests suggested for cleanup."])
 		else
-			F.Hint:SetText(L["The route doesn't need these: it never hands them in, or they give no XP any more. Abandon asks in the game's own window first."])
+			F.Hint:SetText(L["Quests in open guides are kept. Abandon asks in the game's own window first."])
 		end
 	end
 	local top = HEAD_H + 12 + F.Hint:GetStringHeight() + 12
 	local rowW = WIDTH - PAD * 2
 	local y, guided = 0, carried and list ~= nil and #list > 0
 	local itemActions, selected = false, {}
+	local open = (carried or mode == "offroute") and ns.RoutePlan.OpenGuideQuests() or nil
 	for i, u in ipairs(list or {}) do
 		local r = row(i)
 		r:ClearAllPoints()
@@ -385,6 +390,15 @@ function UI.LayoutQuestRoom()
 				if u.status == "grey" then why = WHY.grey else why, r.psTip = worthWhy(u.quest, WHY[u.status]) end
 				r.Why:SetText(why)
 				r.Abandon:Show()
+			end
+			local owner = open and open[u.quest]
+			if owner then
+				local why = L["In your open guide · %s"]:format(owner.title or owner.id)
+				local details = r.psTip or { r.Why:GetText() }
+				table.insert(details, 1, why)
+				r.Why:SetText(why)
+				r.psTip = details
+				r.Abandon:Hide()
 			end
 			-- Both lines to the Abandon button, or the row's end without it: cut short past it (the tooltip has them whole).
 			local textW = rowW - (r.Abandon:IsShown() and (r.Abandon:GetWidth() + 8) or 0)
@@ -464,6 +478,9 @@ end
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
 ns.RegisterEvent("QUEST_LOG_UPDATE", function() UI.LayoutQuestRoom() end)
+ns.On("TABS_CHANGED", function()
+	if F and F:IsShown() and F.psMode ~= "items" then UI.LayoutQuestRoom() end
+end)
 
 local refreshQueued = false
 local function refreshItems()

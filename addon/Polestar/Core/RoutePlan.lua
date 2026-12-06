@@ -8,6 +8,7 @@ ns.RoutePlan = Plan
 local plans = {} -- guide -> its route (build), until Plan.Invalidate
 local others -- the other tabs' routes and the open dungeons' quests (elsewhere), until Plan.Invalidate
 local uses = {} -- guide id -> its chain's quests (chainQuests; false: it can't say), until Plan.Invalidate
+local openQuestGuides -- quest -> an open guide that references it
 local chainQuests -- all quests a guide's chain uses, including every unchosen option
 
 local function nextGuide(g, player)
@@ -124,7 +125,7 @@ local function planOf(g)
 	return p
 end
 
-function Plan.Invalidate() plans, others, uses = {}, nil, {} end
+function Plan.Invalidate() plans, others, uses, openQuestGuides = {}, nil, {}, nil end
 
 local function copy(entry, status)
 	local out = {}
@@ -354,6 +355,18 @@ function Plan.Unneeded()
 			status = "grey"
 		end
 		if (NEVER[status] or status == "grey") and not Plan.OpensAhead(q) then out[#out + 1] = { quest = q, title = C.GetQuestTitle(q), status = status } end
+	end
+	return out
+end
+
+-- The cleanup window and its menu count protect any quest mentioned by a
+-- guide actually open in a tab, including work with no scheduled hand-in.
+function Plan.Cleanup()
+	local list = Plan.Unneeded()
+	if not list then return nil end
+	local open, out = Plan.OpenGuideQuests(), {}
+	for _, entry in ipairs(list) do
+		if not open[entry.quest] then out[#out + 1] = entry end
 	end
 	return out
 end
@@ -736,6 +749,40 @@ local function addQuests(set, list)
 	end
 end
 
+local function guideQuests(set, g, player, skipDungeons)
+	local G, E = ns.Guides, ns.Engine
+	for _, step in ipairs(g.steps or {}) do
+		if G.Matches(step.only, player) and not (skipDungeons and dungeonSkipped(step, E)) then
+			for _, p in ipairs(step.when or {}) do addQuests(set, p.q) end
+			for _, goal in ipairs(step.goals or {}) do
+				if goal.quest and G.Matches(goal.only, player) then
+					set[goal.quest] = true
+					addQuests(set, goal.pre)
+					addQuests(set, goal.preAll)
+					addQuests(set, goal.crumbs)
+				end
+			end
+		end
+	end
+end
+
+function Plan.OpenGuideQuests()
+	if openQuestGuides then return openQuestGuides end
+	local E, G = ns.Engine, ns.Guides
+	local player, quests = ns.Compat.GetPlayerInfo() or {}, {}
+	local tabs = E and E.TabLiveSteps and E.TabLiveSteps() or {}
+	for _, tab in ipairs(tabs) do
+		local g = tab.guide
+		if g and G.GuideMatches(g, player) then
+			local set = {}
+			guideQuests(set, g, player, false)
+			for q in pairs(set) do quests[q] = quests[q] or g end
+		end
+	end
+	openQuestGuides = quests
+	return quests
+end
+
 -- Every quest guide g's chain uses for this character (quest -> true): its
 -- unambiguous predecessors (firstOf), g, and each guide after it, every
 -- option of a route choice not made yet. A quest counts when one of their
@@ -746,7 +793,7 @@ end
 function chainQuests(g)
 	local set = uses[g.id]
 	if set ~= nil then return set or nil end
-	local G, E, player = ns.Guides, ns.Engine, ns.Compat.GetPlayerInfo() or {}
+	local G, player = ns.Guides, ns.Compat.GetPlayerInfo() or {}
 	set = {}
 	local queue, seen, i = { firstOf(g, player) }, {}, 1
 	while queue[i] do
@@ -754,19 +801,7 @@ function chainQuests(g)
 		i = i + 1
 		if not seen[cur.id] then
 			seen[cur.id] = true
-			for _, step in ipairs(cur.steps or {}) do
-				if G.Matches(step.only, player) and not dungeonSkipped(step, E) then
-					for _, p in ipairs(step.when or {}) do addQuests(set, p.q) end
-					for _, goal in ipairs(step.goals or {}) do
-						if goal.quest and G.Matches(goal.only, player) then
-							set[goal.quest] = true
-							addQuests(set, goal.pre)
-							addQuests(set, goal.preAll)
-							addQuests(set, goal.crumbs)
-						end
-					end
-				end
-			end
+			guideQuests(set, cur, player, true)
 			local id, pending, unloaded = nextGuide(cur, player)
 			if unloaded or (id and not G.Get(id)) then
 				uses[g.id] = false
