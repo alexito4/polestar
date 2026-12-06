@@ -67,7 +67,7 @@ local DOT = "  \194\183  "
 local LQ, RQ = "\226\128\156", "\226\128\157"
 
 local LK = {}
-local PROFESSION = { tailoring = L["Tailoring"], enchanting = L["Enchanting"] }
+local PROFESSION = { tailoring = L["Tailoring"], enchanting = L["Enchanting"], gathering = L["Gathering"] }
 UI.Lookup = LK
 
 -- Per kind: the glyph, the subject colour of its names (item kinds use
@@ -523,12 +523,17 @@ function LK.TakeSource(i)
 		if session and session.route == row.farm then
 			return ns.Nav.StopFarm()
 		end
-		if Farming.Start(row) then
+		if row.available == false then return end
+		local started, why = Farming.Start(row)
+		if started then
 			ns.Set("ui.shown", true)
 			if shell then shell:Hide() end
 			return true
 		end
-		setStatus(L["Farming is unavailable while another arrow has control."])
+		local message = L["Farming is unavailable while another arrow has control."]
+		if why == "location" then message = L["This farming waypoint cannot be placed on the map."] end
+		if why == "requirements" then message = L["This farm is unavailable for this character."] end
+		setStatus(message)
 		LK.Render()
 	elseif row.sourceIndex or row.guideable then
 		return LK.Guide(row.sourceIndex or i)
@@ -1238,7 +1243,9 @@ local function renderDetails(loaded, reason)
 			r.Why:SetShown(why ~= nil)
 			r.Why:ClearAllPoints()
 			r.Why:SetPoint("TOPLEFT", r, "TOPLEFT", 30, facts and -59 or -43)
-			local guideBtn = (row.farm or (on and row.guideable)) and not blocked and true or false
+			local farm = row.farm and ns.Nav.Farming()
+			local farmAction = row.farm and (open or (farm and farm.route == row.farm))
+			local guideBtn = (farmAction or (on and row.guideable)) and not blocked and true or false
 			if guideBtn then LK.SourceButton(r.Guide, row) end
 			r.Guide:SetShown(guideBtn)
 			local textW = cw - 30 - 10
@@ -1249,7 +1256,7 @@ local function renderDetails(loaded, reason)
 			r.Why:SetWidth(max(60, min(detailW, floor(r.Why:GetStringWidth() + 1))))
 			local lines = 2 + (facts and 1 or 0) + (why and 1 or 0)
 			local h = 27 + (lines - 2) * 16 + 11 + 9
-			if row.farm then
+			if farmAction then
 				h = h + 24
 			elseif guideBtn then
 				h = max(h, 27 + 24 + 8)
@@ -1270,7 +1277,7 @@ local function renderDetails(loaded, reason)
 			r.psTip = table.concat(tip, "\n")
 			r:Show()
 			cy = cy + h + 2
-			rowsShown[i] = { label = row.label, detail = row.detail, travel = r.Travel:GetText(), facts = facts, why = why, available = open, guide = guideBtn, farm = row.farm and r.Guide.Label:GetText() or nil }
+			rowsShown[i] = { label = row.label, detail = row.detail, travel = r.Travel:GetText(), facts = facts, why = why, available = open, guide = guideBtn, farm = farmAction and r.Guide.Label:GetText() or nil }
 		end
 		for i = #list + 1, #d.Rows do d.Rows[i]:Hide() end
 		if #list == 0 then
@@ -1446,6 +1453,9 @@ function LK.Nav()
 	if Farming.Enabled() then
 		items[#items + 1] = { key = "tailoring", label = PROFESSION.tailoring, icon = "icon-craft" }
 		items[#items + 1] = { key = "enchanting", label = PROFESSION.enchanting, icon = "icon-craft" }
+		if Farming.HasGathering() then
+			items[#items + 1] = { key = "gathering", label = PROFESSION.gathering, icon = "icon-craft" }
+		end
 	end
 	for _, k in ipairs(kinds()) do
 		local n = c.counts[k.key] or 0
@@ -1913,6 +1923,9 @@ end)
 -- Quality colours are lifted against the ground and the icon's hairline is
 -- set by hand: a scheme change paints them again.
 ns.On("NAV_FARM", function() LK.Render() end)
+for _, event in ipairs({ "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED" }) do
+	ns.RegisterEvent(event, function() if Farming.Enabled() and shell and shell:IsShown() then LK.Render() end end)
+end
 Theme.OnChanged(function() LK.Render() end)
 
 ---------------------------------------------------------------------------

@@ -20917,6 +20917,22 @@ function Engine.IsAreaGoal(goal)
 	return goal ~= nil and Own.isAreaGoal(goal) or false
 end
 
+-- Lookup's farming detour uses the same entry as a gathering goal.
+-- Fishing stays on a verified shore stand even when starting on another continent.
+function Engine.GatherFarmEntry(line, area, item)
+	if line == 356 then
+		local stand = Own.standFor(area, true)
+		if stand then return stand.map, stand.x, stand.y, stand.f end
+		return nil
+	end
+	return Own.areaEntry({ t = "collect", item = item, gather = { skillLine = line } }, area)
+end
+
+function Engine.GatherFarmNodes(line, area, item)
+	if line == 393 then return Own.areaWant({ gather = { skillLine = line } }, area) end
+	return { line = line, items = { item } }
+end
+
 function Own.areaGoalAt(stepIndex, goalIndex)
 	local step = guide and guide.steps[stepIndex]
 	local goal = step and step.goals and step.goals[goalIndex]

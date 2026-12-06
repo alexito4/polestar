@@ -393,18 +393,20 @@ function Nav.StopFarm()
 end
 
 local function aimFarm()
-	local route, point = farm.route, farm.route.points[farm.index]
+	local route, entry = farm.route, farm.entry
+	local point = entry or route.points[farm.index]
 	farm.target = {
-		map = route.map, x = point[1], y = point[2], f = farm.frame, label = farm.name,
+		map = entry and entry.map or route.map, x = entry and entry.x or point[1], y = entry and entry.y or point[2],
+		f = farm.frame, label = farm.name,
 		kind = "manual", r = Nav.DEFAULT_RADIUS, warning = route.warning,
 	}
 	apply(true)
 end
 
-function Nav.StartFarm(route, name, frame)
+function Nav.StartFarm(route, name, frame, entry)
 	if hold or Nav.SayHandedOff() then return false end
 	-- Keep the previous arrow state under the detour so stopping can restore it.
-	farm = { route = route, name = name, frame = frame, index = 1 }
+	farm = { route = route, name = name, frame = frame, index = 1, entry = entry }
 	aimFarm()
 	ns.Fire("NAV_FARM", farm)
 	return true
@@ -1181,6 +1183,7 @@ end)
 ns.On("NAV_ARRIVED", function(t)
 	local session = farm
 	if session and session.target == t then
+		if session.entry then return end
 		ns.After(0, function()
 			if farm ~= session or target ~= t then return end
 			session.index = session.index % #session.route.points + 1
