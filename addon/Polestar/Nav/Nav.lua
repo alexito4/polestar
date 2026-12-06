@@ -319,7 +319,7 @@ end
 
 local function samePoint(a, b)
 	return a ~= nil and b ~= nil and a.map == b.map and a.x == b.x and a.y == b.y
-		and a.stepIndex == b.stepIndex and a.goalIndex == b.goalIndex
+		and a.stepIndex == b.stepIndex and a.goalIndex == b.goalIndex and a.hereGuide == b.hereGuide
 end
 
 -- While a target exists, re-check the situation once a second: hidden
@@ -353,7 +353,7 @@ end
 -- spots) moves on to the next spot on purpose, and the arrow leads there.
 local function sameAreaGoal(a, b)
 	return a ~= nil and b ~= nil and a.stepIndex ~= nil and a.stepIndex == b.stepIndex and a.goalIndex ~= nil
-		and a.goalIndex == b.goalIndex and a.kind == b.kind and a.quest == b.quest and not b.search
+		and a.goalIndex == b.goalIndex and a.hereGuide == b.hereGuide and a.kind == b.kind and a.quest == b.quest and not b.search
 		and (tonumber(a.area) or 0) > 0 and (tonumber(b.area) or 0) > 0
 end
 

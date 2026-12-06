@@ -191,7 +191,7 @@ ns.UI.GuideFrame.Part(function(GF)
 		for i, v in ipairs(list) do
 			local r = GF.HereRow(nOff + i)
 			r.psView, r.psOff, r.psAt = v, nil, at[i] or i
-			keys[nOff + i] = v.step .. ":" .. v.index
+			keys[nOff + i] = (v.hereGuide or "") .. ":" .. v.step .. ":" .. v.index
 			r.Icon:SetTexture(Theme.VerbIcon(v.here == "turnin" and "turnin" or v.t))
 			UI.SetCounted(r.Text, v.here ~= "work" and UI.HereText(v) or UI.GoalLine(v, nil, true))
 			r.Sub:SetText(UI.HereStep(v))
