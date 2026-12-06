@@ -1114,6 +1114,9 @@ do
 	add({ page = page, section = L["Lookup"], controls = {
 		W.Ref("toggle", "lookup.farming"),
 	} }, true)
+	add({ page = page, section = L["Dungeons"], controls = {
+		W.Ref("toggle", "dungeons.guide"),
+	} }, true)
 	add({ page = page, section = L["Guide window"], controls = {
 		{ kind = "button", button = L["View tabs"], label = L["More guide tabs"], onClick = function()
 			win:Hide()

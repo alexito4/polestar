@@ -12,6 +12,7 @@ The combined Windows playtest branch is [windows-playtest-all-open-guides](https
 | While you're here across open guides | `c1f862652`, `6062e9a48` | Related to [#2783](https://github.com/fitzforge/polestar/issues/2783), [#4701](https://github.com/fitzforge/polestar/issues/4701), and [PR #5129](https://github.com/fitzforge/polestar/pull/5129). The fork checks eligible work beyond the live step of a tab. |
 | Protect open-guide quests during cleanup | `a7fdc6ee6`, `aea558a4a` | No upstream PR yet. |
 | Profession farming in Lookup | Standalone `06e09f628`, integrated as `669426a51`. | No upstream PR yet. |
+| Dungeon Guide from pickup through turn-ins | Standalone `203299fe6` on upstream `0648033b8`, integrated as `3599571a5`. | No upstream PR yet. |
 | Customizations settings page | [Settings registration](../addon/Polestar_Options/UI/Options.lua) | Fork only. The page links to the existing settings and feature actions. |
 
 The [fork workflow](FORK-WORKFLOW.md) covers standalone changes, PR tracking, settings, and combined deployment.
@@ -26,6 +27,7 @@ Settings → Setup → Customizations shows the fork controls together. Each swi
 | Observed quest drops | `qol.targetDropStats` | Available on both pages. |
 | Protect open-guide quests during cleanup | `behavior.protectOpenGuideQuests` | Available on both pages. |
 | Profession farming in Lookup | `lookup.farming` | Available on both pages. |
+| Dungeon Guide from pickup through turn-ins | `dungeons.guide` | Available on both pages. |
 | Show on map | Pending | Add a canonical switch for the guide-row and step-map actions. |
 | More guide tabs with overflow | Pending | Add a canonical switch for the expanded tab behavior. Define how to preserve saved tabs when restoring the stock limit. |
 | Hand in quests in this zone | Pending | Add a canonical switch for the zone action. Preserve access to existing saved routes when it is off. |
@@ -38,5 +40,7 @@ The pending features currently have action shortcuts in Customizations. Customiz
 Latest verified install: `dd9519a18c5759acf7705091b45678cf9236e7f4`. The [install and rollback receipt](<C:/Users/Usuario/Documents/WowForEverBrain/tools/backups/polestar-combined-dd9519a18/install-0Z6Wz5/receipt.json>) covers that build.
 
 Farming Lookup candidate: `751e239e04a82ed8654afc4cca97309d20f92e3f`. The combined build passed its focused tests and a Lua smoke test with the official data packs. Deployment is pending because the Windows T3 link was unreachable and the recorded SSH route timed out. The deployment request never ran on the PC. After installing and verifying this revision, fully relaunch WoW to load the new Lua file referenced by Lookup's XML manifest.
+
+Dungeon Guide is pending Windows verification alongside Farming Lookup.
 
 When syncing with upstream, compare each customization with its PR and the new `next` tip before carrying it forward. Keep one commit or a named series per customization, and record the commit verified on the PC in the deployment receipt.

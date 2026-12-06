@@ -84,6 +84,7 @@ const HOMES = {
 	'qol.hideQuestTracker': ['qualityoflife', 'Game'],
 	'nav.alerts': ['alerts', 'Transport alert'],
 	'lookup.farming': ['discovery', 'Lookup'],
+	'dungeons.guide': ['discovery', 'Lookup'],
 	'nav.alertBanner': ['alerts', 'Transport alert'],
 	'rares.alerts': ['discovery', 'Rares'],
 	'rares.combatAlerts': ['discovery'],
@@ -578,6 +579,7 @@ test('Customizations renders the fork controls and changes the same values as th
 					{ "qol.targetDropStats", "questing", "Buttons" },
 					{ "behavior.protectOpenGuideQuests", "questing", "Quests" },
 					{ "lookup.farming", "discovery", "Lookup" },
+					{ "dungeons.guide", "discovery", "Lookup" },
 				}) do
 					local key, page, tab = unpack(spec)
 					local before = P.Get(key)
@@ -596,7 +598,7 @@ test('Customizations renders the fork controls and changes the same values as th
 				end
 				emit({ states = states, actions = actions })`,
 		}).emitted[0];
-		assert.deepEqual(out.states, [[false, true, true, false, false], [false, true, true, false, false], [true, false, false, true, true], [true, false, false, true, true]], layout);
+		assert.deepEqual(out.states, [[false, true, true, false, false], [false, true, true, false, false], [true, false, false, true, true], [true, false, false, true, true], [true, false, false, true, true]], layout);
 		assert.deepEqual(out.actions, {
 			'Quest items': true, 'Hand in quests in this zone': true, 'More guide tabs': true, 'Show on map': true,
 		}, layout);
