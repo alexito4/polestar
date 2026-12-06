@@ -152,6 +152,76 @@ emit({ guide = g and g.id, action = goal and goal.t, quest = goal and goal.quest
 	assert.deepEqual(out, { guide: 'lookup/bagquests/l10', action: 'turnin', quest: 10, x: 46 });
 });
 
+test('bag routes group recipients, visit the nearest first and refine with travel estimates', () => {
+	const out = run(`
+local names = { [71] = "Far errand", [72] = "Near errand", [73] = "Another near errand" }
+local get = C.Quest
+C.Quest = function(q)
+	if names[q] then return { id = q, title = names[q], ["end"] = { npc = { q == 71 and 301 or 302 } } } end
+	return get(q)
+end
+local npc = C.Npc
+C.Npc = function(id)
+	if id == 301 or id == 302 then
+		return { id = id, name = id == 301 and "Far" or "Near",
+			spawns = { { map = 1429, x = id == 301 and 80 or 45, y = 40 } } }
+	end
+	return npc(id)
+end
+for id, title in pairs(names) do w.accept(id, { { required = 1, fulfilled = 1 } }, title) end
+Q.ItemQuests = function(id) return id == 102 and { 71, 72, 73 } or nil, true end
+Q.ObjectivesForItem = function() return nil end
+local function recipients()
+	local out = {}
+	for _, step in ipairs(E.GetGuide().steps) do
+		local ids = {}
+		for _, goal in ipairs(step.goals) do ids[#ids + 1] = goal.quest end
+		out[#out + 1] = ids
+	end
+	return out
+end
+P.Nav.EstimateTravelCooperative = function(from, to)
+	if not from then return to.x == 80 and 5 or 95 end
+	return 15
+end
+assert(P.QuestBag.Start({ [102] = true }))
+local provisional = recipients()
+stub.advance(0.8)
+emit({ provisional = provisional, refined = recipients() })
+`);
+	assert.deepEqual(out.provisional, [[72, 73], [71]]);
+	assert.deepEqual(out.refined, [[71], [72, 73]]);
+});
+
+test('a later bag quest stays behind its prerequisite, and tradeable cloth can be gathered anywhere', () => {
+	const out = run(`
+local cloth = 4338
+w.itemInfo[cloth] = { name = "Cloth", classID = 7, bind = 0 }
+local get = C.Quest
+C.Quest = function(q)
+	if q == 82 then return { id = q, title = "Needs cloth", pre = { 81 }, start = { npc = { 302 } },
+		["end"] = { npc = { 302 } }, objectives = {{ type = "item", id = cloth, count = 20 }} } end
+	if q == 81 then return { id = q, title = "Prerequisite", start = { npc = { 301 } },
+		["end"] = { npc = { 301 } }, objectives = {} } end
+	return get(q)
+end
+local npc = C.Npc
+C.Npc = function(id)
+	if id == 301 or id == 302 or id == 303 then
+		return { id = id, name = "NPC " .. id, level = id == 303 and 56 or 3,
+			spawns = { { map = 1429, x = id == 302 and 44 or 80, y = 40 } } }
+	end
+	return npc(id)
+end
+C.Item = function(id) if id == cloth then return { sources = { { type = "drop", npc = 303, chance = 91 } } } end end
+local def = assert(P.Lookup.BuildGuide("bagquests", "a82"))
+local collect = def.steps[2].goals[2]
+emit({ first = def.steps[1].goals[1].quest, second = def.steps[2].goals[1].quest,
+	type = collect.t, count = collect.count, map = collect.map or false, source = collect.from or false })
+`);
+	assert.deepEqual(out, { first: 81, second: 82, type: 'collect', count: 20, map: false, source: false });
+});
+
 test('Your quests opens the bag review with Free mode off, without a second guide-menu entry', () => {
 	const out = run(`
 assert(P.Free.Load())

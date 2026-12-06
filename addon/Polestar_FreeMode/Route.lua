@@ -5,22 +5,7 @@ local ns = Polestar
 local Route = {}
 ns.HandinRoute = Route
 
-function Route.Order(stops, from)
-	-- A quick provisional route while full travel costs are being checked.
-	local order, used, here = {}, {}, from
-	for _ = 1, #stops do
-		local best, seconds
-		for i, s in ipairs(stops) do
-			if not used[i] then
-				local t = here and ns.DirectTravelCost(here, s.inP) or nil
-				t = t or 1e9
-				if not best or t < seconds then best, seconds = i, t end
-			end
-		end
-		order[#order + 1], used[best], here = best, true, stops[best].outP
-	end
-	return order
-end
+Route.Order = ns.RoutePlan.OrderStops
 
 -- done(order, unknown, partial): every known stop remains in order. unknown
 -- marks only incoming edges the travel planner actually tried but could not

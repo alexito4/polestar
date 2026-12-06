@@ -813,27 +813,40 @@ local function questStep(q, from, isTarget, opts)
 			end
 		elseif o.type == "item" and o.id then
 			local name = (C.Name("item", o.id)) or o.text or itemName(o.id)
-			local s, source, spawns, dropper = itemSpot(o.id, here, inside, direct)
+			local K = ns.Compat
+			local bind = opts and opts.bag and K.ItemBinding(o.id)
+			local anywhere = (bind == 0 or bind == 2 or bind == 3) and K.ItemKind(o.id) ~= 12
+			local s, source, spawns, dropper
+			if not anywhere then s, source, spawns, dropper = itemSpot(o.id, here, inside, direct) end
 			if source then mark(s, name) end
 			-- Made from an item the quest needs (the Codex's madeFrom), with no
 			-- place of its own: where that one comes from, so the arrow leaves
 			-- the giver (#4148: the Filled Egg of Hakkar, filled with the Essence
 			-- of Hakkar from inside the Sunken Temple).
-			for _, from in ipairs(not s and not (o.map and o.x and o.y) and o.madeFrom or {}) do
+			for _, from in ipairs(not anywhere and not s and not (o.map and o.x and o.y) and o.madeFrom or {}) do
 				local fromName = (C.Name("item", from)) or itemName(from)
 				s, source, spawns, dropper = itemSpot(from, here, inside, direct)
 				if source then mark(s, fromName) end
 				if s then break end
 			end
-			if not s then
+			if not s and not anywhere then
 				-- Nothing places a source: the objective's own place, where
 				-- players' recordings show it collected (A Dynamite Plan's
 				-- Rough Dynamite at Stormwind's auctioneers), and how it is had.
 				if o.map and o.x and o.y then s = o end
 				made[#made + 1] = madeLine(o.id, name)
 			end
-			goals[#goals + 1] = spawnSpots(at(itemFrom({ t = "collect", item = o.id, itemName = name,
-				quest = not handIn and q.id or nil, oi = not handIn and oi or nil, count = count, title = q.title, group = eliteGroup(dropper) or eliteMark(o) }, o.id), s), spawns)
+			local goal = { t = "collect", item = o.id, itemName = name, quest = not handIn and q.id or nil,
+				oi = not handIn and oi or nil, count = count, title = q.title }
+			if anywhere then
+				-- Any copy in the bags counts. The Codex's highest-rate mob
+				-- can be an unrelated, much higher-level source.
+				goal.note = L["Get this item from any source."]
+				goals[#goals + 1] = goal
+			else
+				goal.group = eliteGroup(dropper) or eliteMark(o)
+				goals[#goals + 1] = spawnSpots(at(itemFrom(goal, o.id), s), spawns)
+			end
 		elseif o.type == "talk" and o.id then
 			-- Speak to an NPC (Hidden Enemies: Neeru Fireblade): the engine counts it by the
 			-- quest's objective line, so it holds the step until done.
@@ -964,20 +977,20 @@ end
 -- What Comes Around...'s Head of Targorr left the arrow beside Guard Berton,
 -- who takes it, #3613); a giver or turn-in with no place at all keeps the
 -- "First do the quest" note (opts.entrances). -> steps | nil, reason
-local function questSteps(questId, player, from, visiting)
+local function questSteps(questId, player, from, visiting, bag)
 	local C = Codex()
 	if not C.Quest(questId) then return nil, "unknown" end
 	visiting = visiting or {}
 	visiting[questId] = true
 	local chain = questChain(questId, player)
 	local D = ns.Dungeons
-	local opts = D and D.InsideEntrance and { inside = D.InsideEntrance, entrances = true } or nil
+	local opts = { inside = D and D.InsideEntrance, entrances = true, bag = bag }
 	local steps = {}
 	for i, q in ipairs(chain) do
 		for _, o in ipairs(q.objectives or {}) do
 			local reward = o.type == "item" and o.id and rewardQuestFor(o.id, o.count, player, q.id)
 			if reward and not visiting[reward] then
-				local before = questSteps(reward, player, from, visiting)
+				local before = questSteps(reward, player, from, visiting, bag)
 				for _, s in ipairs(before or {}) do steps[#steps + 1] = s end
 			end
 		end
@@ -995,11 +1008,11 @@ Lookup.QuestChain = questChain
 -- A bag review can send a player to finish an accepted quest without
 -- looking up its giver or making it take its prerequisites again.
 function Lookup.QuestItemSteps(questId, player, from, inLog)
-	if not inLog then return questSteps(questId, player, from) end
+	if not inLog then return questSteps(questId, player, from, nil, true) end
 	local q = Codex().Quest(questId)
 	if not q then return nil, "unknown" end
 	local D = ns.Dungeons
-	local step, err = questStep(q, from, true, { inside = D and D.InsideEntrance, entrances = true, inLog = true })
+	local step, err = questStep(q, from, true, { inside = D and D.InsideEntrance, entrances = true, inLog = true, bag = true })
 	if not step then return nil, err end
 	return { step }
 end
