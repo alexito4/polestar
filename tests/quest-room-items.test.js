@@ -151,3 +151,30 @@ emit({ guide = g and g.id, action = goal and goal.t, quest = goal and goal.quest
 `, { Polestar: 'PolestarCharDB = { schema = 1, tabs = { "lookup/bagquests/l10" }, guide = "lookup/bagquests/l10", activeTab = 1 }' });
 	assert.deepEqual(out, { guide: 'lookup/bagquests/l10', action: 'turnin', quest: 10, x: 46 });
 });
+
+test('Your quests opens the bag review with Free mode off, without a second guide-menu entry', () => {
+	const out = run(`
+assert(P.Free.Load())
+P.Free.Route = function() return {}, {} end
+P.Free.Quests = function() return {} end
+P.UI.ShowFreeMode("quests")
+stub.advance(0.5)
+local tile = P.Free.Page.parts.QuestItems
+local r = { visible = tile:IsVisible(), label = tile.Text:GetText(), on = P.Free.IsOn() }
+for _, button in ipairs(P.Gamepad.Collect(PolestarPicker)) do
+	if button == tile then r.reachable = true end
+end
+stub.RunScript(tile, "OnClick", "LeftButton")
+r.view = PolestarQuestRoom:IsVisible() and PolestarQuestRoom.Title:GetText()
+r.guide = E.GetGuide().id
+local menu
+P.Widgets.ShowMenu = function(_, items) menu = items end
+P.UI.GuideFrame.OpenMenu(CreateFrame("Button", nil, UIParent))
+r.listedInMenu = false
+for _, item in ipairs(menu) do
+	if item.text == "Review quest items" then r.listedInMenu = true end
+end
+emit(r)`);
+	assert.deepEqual(out, { visible: true, label: 'Review quest items', on: false, reachable: true,
+		view: 'Quest items', guide: 'test/main', listedInMenu: false });
+});
