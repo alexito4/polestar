@@ -614,7 +614,7 @@ ns.UI.GuideFrame.Part(function(GF)
 		elseif kind == "log" then
 			banner.Icon:SetTexture(Theme.Media("icon-accept"))
 			local text = string.format(L["Quest log full: this step takes %d, and there is room for %d."], n.take, n.free)
-			local names, open = {}, ns.RoutePlan.OpenGuideQuests()
+			local names, open = {}, ns.RoutePlan.ProtectedQuestGuides()
 			for _, d in ipairs(n.drop) do
 				if not open[d.quest] then names[#names + 1] = ns.Quoted(d.title) or ("#" .. d.quest) end
 			end
