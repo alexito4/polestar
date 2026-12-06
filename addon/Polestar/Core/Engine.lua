@@ -17779,7 +17779,7 @@ function Own.hereOpenTab(list, n, tab, localPlaces, seen, cx, cy, px, py)
 		if (tab ~= tabs[activeIndex] or s ~= computed) then
 			if applies[s] == nil then
 				local step = guide.steps[s]
-				applies[s] = stepApplies(step) and not isSkipped(s)
+				applies[s] = stepApplies(step) and not isSkipped(s) and not Own.sectionPassed(s)
 					and not Own.groupPending(step) and not Own.dungeonPending(step) or false
 			end
 			local kind, left

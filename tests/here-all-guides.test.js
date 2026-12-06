@@ -139,3 +139,44 @@ emit({ before = before, during = during, finished = finished, after = #rows(50) 
 	assert.match(result.finished[0].hereSub, /Dungeon errand/);
 	assert.equal(result.after, 0);
 });
+
+test('profession purchases stop appearing when the skill passes their section', () => {
+	const result = run(`
+local rank = 150
+P.Compat.GetSkillRank = function(line)
+	if line == 333 or line == "Enchanting" then return rank, 225 end
+	return nil
+end
+assert(P.RegisterGuide({ id = "test/enchanting", pack = "test", title = "Enchanting 1-300", category = "Professions",
+	sections = {
+		{ skill = "Enchanting", skillLine = 333, from = 1, to = 2 },
+		{ skill = "Enchanting", skillLine = 333, from = 150, to = 151 },
+		{ skill = "Enchanting", skillLine = 333, from = 225, to = 250 },
+	},
+	steps = {
+		{ section = 1, goals = { at("buy", { item = 6217, itemName = "Copper Rod", count = 1 }) } },
+		{ section = 2, goals = { at("buy", { item = 17034, itemName = "Maple Seed", count = 32 }) } },
+		{ section = 2, goals = { at("buy", { item = 17035, itemName = "Stranglethorn Seed", count = 50 }) } },
+		{ section = 3, goals = { { t = "train", skill = "Enchanting", skillLine = 333, rank = 4, rankMax = 300 } } },
+		{ section = 3, goals = { at("buy", { item = 11137, itemName = "Vision Dust", count = 34 }) } },
+	},
+}))
+local tab = assert(E.OpenTab("test/enchanting", false))
+P.Set("behavior.whileHereAllGuides", true)
+local function items()
+	local ids = {}
+	for _, row in ipairs(rows(50)) do ids[#ids + 1] = row.item end
+	table.sort(ids)
+	return ids
+end
+local before = items()
+rank = 225
+stub.fire("SKILL_LINES_CHANGED")
+local background = items()
+E.SelectTab(tab)
+emit({ before = before, background = background, active = items() })
+`);
+	assert.deepEqual(result.before, [11137, 17034, 17035]);
+	assert.deepEqual(result.background, [11137]);
+	assert.deepEqual(result.active, [11137]);
+});
