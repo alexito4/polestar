@@ -208,8 +208,10 @@ end
 -- Replace its waiting step afterwards without selecting the tab.
 ns.OnLogin(function()
 	ns.After(0, function()
+		local E = ns.Engine
+		if not (E and E.TabIds) then return end
 		local changed = false
-		for gid in pairs(ns.Engine.TabIds()) do
+		for gid in pairs(E.TabIds()) do
 			local kind, id = Lookup.ParseGuideId(gid)
 			if kind == KIND then
 				local def = Lookup.BuildGuide(kind, id)

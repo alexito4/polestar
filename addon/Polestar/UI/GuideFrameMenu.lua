@@ -143,7 +143,6 @@ ns.UI.GuideFrame.Part(function(GF)
 			else
 				add({ text = L["Quest log is clean"], icon = "cross", disabled = true })
 			end
-			add({ text = L["Review quest items"], icon = "icon-collect", onClick = function() UI.ShowQuestRoom("items") end })
 		end
 		-- The quest items to buy at the auction house (UI/AuctionBuys.lua), while there are any; a profession guide's
 		-- materials to buy in the same window, while one with materials runs (#4274).
