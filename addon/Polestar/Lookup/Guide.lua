@@ -681,6 +681,7 @@ local function questStep(q, from, isTarget, opts)
 	local C = Codex()
 	local inside = opts and opts.inside
 	local direct = opts and opts.direct
+	local inLog = opts and opts.inLog
 	local within, order = {}, {}
 	local function mark(p, name)
 		if not (p and p.name and name) then return end
@@ -695,8 +696,8 @@ local function questStep(q, from, isTarget, opts)
 		end
 		list[#list + 1] = name
 	end
-	local giver = Lookup.QuestEnd(q.start, from, nil, direct)
-	if not giver then
+	local giver = not inLog and Lookup.QuestEnd(q.start, from, nil, direct)
+	if not inLog and not giver then
 		giver = insideEnd(q.start, inside)
 		if giver then mark(giver.spawn, giver.name) end
 	end
@@ -707,31 +708,33 @@ local function questStep(q, from, isTarget, opts)
 		if finish then mark(finish.spawn, finish.name) end
 	end
 	if inside and not (opts and opts.entrances) then
-		giver = giver or (not startItem and bareEnd(q.start)) or nil
+		giver = giver or (not inLog and not startItem and bareEnd(q.start)) or nil
 		finish = finish or bareEnd(q["end"])
 	end
-	if not finish or not (giver or startItem) then
+	if not finish or not (giver or startItem or inLog) then
 		if isTarget then return nil, "nolocation" end
 		return { title = q.title, goals = { { t = "note", text = L["First do the quest"] .. " " .. ns.Quoted(q.title) } } }
 	end
 	local goals = {}
 	local accept
-	if giver then
-		accept = endGoal("accept", q, giver, opts and opts.needed)
-		if giver.npc then accept.candidates = Lookup.GiverCandidates(q.start, from, direct) end
-	else
-		accept = { t = "accept", quest = q.id, title = q.title, item = startItem, itemName = itemName(startItem) }
+	if not inLog then
+		if giver then
+			accept = endGoal("accept", q, giver, opts and opts.needed)
+			if giver.npc then accept.candidates = Lookup.GiverCandidates(q.start, from, direct) end
+		else
+			accept = { t = "accept", quest = q.id, title = q.title, item = startItem, itemName = itemName(startItem) }
+		end
+		accept.minLevel = q.minLevel
+		Lookup.AcceptPre(accept, q)
 	end
-	accept.minLevel = q.minLevel
-	Lookup.AcceptPre(accept, q)
 	-- A quest handed in on the spot from its giver's window, never in the log
 	-- (the Codex's `direct`): no accept, its items gathered first and counted
 	-- in the bags, then the hand-in, which carries the accept's level and
 	-- prerequisites (#4581: Ealaane offers Eluvi'ana only once the Ancient
 	-- Skyborne Blade is in the bags, and takes it at once).
-	local handIn = q.direct and giver and giver.npc and true or false
+	local handIn = not inLog and q.direct and giver and giver.npc and true or false
 	if not handIn then goals[1] = accept end
-	local here = giver and giver.spawn or from
+	local here = not inLog and giver and giver.spawn or from
 	local event, eventAt = nil, nil
 	-- Objectives with no target the data names (events) share one `complete`
 	-- at the first one's place, in the first one's order among the quest's
@@ -884,6 +887,7 @@ local function questStep(q, from, isTarget, opts)
 		table.insert(goals, eventAt, at({ t = "complete", quest = q.id, title = q.title, text = event.text }, event))
 	end
 	local turnin = endGoal("turnin", q, finish, opts and opts.needed)
+	if inLog then turnin.currentLog = true end
 	if handIn then
 		turnin.direct, turnin.minLevel = true, accept.minLevel
 		turnin.pre, turnin.preAll = accept.pre, accept.preAll
@@ -987,6 +991,18 @@ local function questSteps(questId, player, from, visiting)
 	return steps
 end
 Lookup.QuestChain = questChain
+
+-- A bag review can send a player to finish an accepted quest without
+-- looking up its giver or making it take its prerequisites again.
+function Lookup.QuestItemSteps(questId, player, from, inLog)
+	if not inLog then return questSteps(questId, player, from) end
+	local q = Codex().Quest(questId)
+	if not q then return nil, "unknown" end
+	local D = ns.Dungeons
+	local step, err = questStep(q, from, true, { inside = D and D.InsideEntrance, entrances = true, inLog = true })
+	if not step then return nil, err end
+	return { step }
+end
 
 -- Who a quest is for decides whether it is on this character's line at all;
 -- a level or a profession only makes it wait.
