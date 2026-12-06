@@ -18,6 +18,7 @@
 	"behavior.trainReminder",
 	"behavior.warnClosing",
 	"behavior.whileHere",
+  "behavior.whileHereAllGuides",
 	"behavior.whileHereDungeons",
 	"behavior.whileHereFlightSeconds",
 	"behavior.whileHereFlights",
