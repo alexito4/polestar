@@ -698,7 +698,8 @@ end
 -- marks first ask, and again once more quest chunks arrived, Q.ITEM_SLICE
 -- quests a frame: reading every quest's record at once took one frame 130 ms
 -- (Fitz's 0.4.3-rc probe, the bags painted 25 s after login; 6,214 quests).
--- Until it is in an item has none (nil), and QUESTDB_ITEM_QUESTS says it is.
+-- Returns the linked quests (or nil) and whether the index is ready.
+-- QUESTDB_ITEM_QUESTS fires when the full index is ready.
 Q.ITEM_SLICE = 100
 local itemQuests, itemQuestsOf, itemNext -- the index, the ids it is built from, the next id's place while building
 local function itemSlice()
@@ -736,8 +737,8 @@ function Q.ItemQuests(itemID)
 		itemQuests, itemQuestsOf, itemNext = {}, ids, 1
 		if not building then ns.After(0, itemSlice) end
 	end
-	if itemNext then return nil end
-	return itemQuests[itemID]
+	if itemNext then return nil, false end
+	return itemQuests[itemID], true
 end
 
 ---------------------------------------------------------------------------
