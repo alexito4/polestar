@@ -35,6 +35,8 @@ The pending features currently have action shortcuts in Customizations. Customiz
 
 ## Windows deployment
 
-Latest verified install: `dd9519a18c5759acf7705091b45678cf9236e7f4`. The [install and rollback receipt](<C:/Users/Usuario/Documents/WowForEverBrain/tools/backups/polestar-combined-dd9519a18/install-0Z6Wz5/receipt.json>) covers that build. Farming Lookup is pending PC verification.
+Latest verified install: `dd9519a18c5759acf7705091b45678cf9236e7f4`. The [install and rollback receipt](<C:/Users/Usuario/Documents/WowForEverBrain/tools/backups/polestar-combined-dd9519a18/install-0Z6Wz5/receipt.json>) covers that build.
+
+Farming Lookup candidate: `751e239e04a82ed8654afc4cca97309d20f92e3f`. The combined build passed its focused tests and a Lua smoke test with the official data packs. Deployment is pending because the Windows T3 link was unreachable and the recorded SSH route timed out. The deployment request never ran on the PC. After installing and verifying this revision, fully relaunch WoW to load the new Lua file referenced by Lookup's XML manifest.
 
 When syncing with upstream, compare each customization with its PR and the new `next` tip before carrying it forward. Keep one commit or a named series per customization, and record the commit verified on the PC in the deployment receipt.
