@@ -1,0 +1,15 @@
+# Polestar fork customizations
+
+The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). Its upstream base is [`401707b275a74f9d4535acb4477da373e46a05ea`](https://github.com/fitzforge/polestar/commit/401707b275a74f9d4535acb4477da373e46a05ea) on `next`.
+
+| Customization | Fork changes | Upstream relationship |
+|---|---|---|
+| Guide rows on the world map | `14dc553f3` | [PR #5206](https://github.com/fitzforge/polestar/pull/5206) |
+| More guide tabs with overflow | `ef0e5b9b7`, `199174575`, `28eb7ad30`, `944f4787c` | [PR #5433](https://github.com/fitzforge/polestar/pull/5433) |
+| Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
+| Hand in quests in this zone | `751de7a47` | [PR #4313](https://github.com/fitzforge/polestar/pull/4313) was closed in favor of stock nearest-first hand-ins. The fork retains the zone filter. |
+| Review and guide quests from bag items | `002d70907`, `4152175bd`, `739b939b2` | Uses the stock Lookup and hand-in planners. No upstream PR yet. |
+| While you're here across open guides | `c1f862652` | Related to [#2783](https://github.com/fitzforge/polestar/issues/2783), [#4701](https://github.com/fitzforge/polestar/issues/4701), and [PR #5129](https://github.com/fitzforge/polestar/pull/5129). The fork checks eligible work beyond the live step of a tab. |
+| Protect open-guide quests during cleanup | [Changelog fragment](../changes/quest-cleanup-open-guides.md) | No upstream PR yet. |
+
+When syncing with upstream, compare each customization with its PR and the new `next` tip before carrying it forward. Keep one commit or a named series per customization, and record the commit verified on the PC in the deployment receipt.
