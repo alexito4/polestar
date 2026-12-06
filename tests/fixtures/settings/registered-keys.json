@@ -59,6 +59,7 @@
 	"buttons.spacing",
 	"buttons.targetSize",
 	"dungeons.enabled",
+	"dungeons.guide",
 	"dungeons.headsUp",
 	"free.details",
 	"free.hints",

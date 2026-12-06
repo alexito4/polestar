@@ -204,7 +204,8 @@ local function row(i)
 	r.Why:SetJustifyH("LEFT")
 	r.Why:SetWordWrap(false)
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
-		if ns.RoutePlan.ProtectedQuestGuides()[self.psQuest] then
+		local Plan = ns.RoutePlan
+		if Plan.DungeonGuideForQuest(self.psQuest) or Plan.ProtectedQuestGuides()[self.psQuest] then
 			UI.LayoutQuestRoom()
 			return
 		end
@@ -394,7 +395,7 @@ function UI.LayoutQuestRoom()
 				r.Why:SetText(why)
 				r.Abandon:Show()
 			end
-			local owner = open and open[u.quest]
+			local owner = ns.RoutePlan.DungeonGuideForQuest(u.quest) or (open and open[u.quest])
 			if owner then
 				local why = L["In your open guide · %s"]:format(owner.title or owner.id)
 				local details = r.psTip or { r.Why:GetText() }

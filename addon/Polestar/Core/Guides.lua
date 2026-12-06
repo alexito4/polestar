@@ -1305,6 +1305,7 @@ end
 
 -- A registered pack's guides are visible while it is on and shown.
 local function visible(g)
+	if g.lookup and g.lookup.kind == "dungeonrun" and not ns.Dungeons.GuideEnabled() then return false end
 	local r = packs[g.pack]
 	return r ~= nil and packVisible(r)
 end

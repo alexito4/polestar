@@ -183,14 +183,17 @@ local function elsewhere(active)
 	if others then return others end
 	local E, D = ns.Engine, ns.Dungeons
 	local tabs = E.TabLiveSteps and E.TabLiveSteps() or {}
-	local routes, keys, quests = {}, {}, {}
+	local routes, keys, quests, protected = {}, {}, {}, {}
 	for pass = 1, 2 do
 		for _, t in ipairs(tabs) do
 			local g = t.guide
 			if g and leveling(g) == (pass == 1) then
 				if g.id ~= active.id then routes[#routes + 1] = { plan = planOf(g), live = t.live, leveling = pass == 1 } end
 				local lk = g.lookup
-				if lk and (lk.kind == "pickup" or lk.kind == "handin") and lk.id ~= nil then keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin" } end
+				local persistent = D and D.DungeonGuideKey and D.DungeonGuideKey(g)
+				if lk and (lk.kind == "pickup" or lk.kind == "handin" or persistent) and lk.id ~= nil then
+					keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin", guide = persistent and g or nil }
+				end
 			end
 		end
 	end
@@ -203,12 +206,32 @@ local function elsewhere(active)
 					local q = quests[pq.id]
 					if not q then quests[pq.id] = { key = k.key, title = title, handin = k.handin }
 					elseif k.handin then q.handin = true end
+					if k.guide then
+						protected[pq.id] = k.guide
+						for _, id in ipairs(pq.chain or {}) do protected[id] = k.guide end
+					end
+				end
+				if k.guide then
+					for _, step in ipairs(k.guide.steps) do
+						for _, goal in ipairs(step.goals) do
+							if goal.quest then protected[goal.quest] = k.guide end
+						end
+					end
 				end
 			end
 		end
 	end
-	others = { routes = routes, dungeons = quests }
+	others = { routes = routes, dungeons = quests, protected = protected }
 	return others
+end
+
+-- A Dungeon Guide covers its dungeon's quests throughout the run, including
+-- those the pickup planner leaves as "In your log already".
+function Plan.DungeonGuideForQuest(q)
+	local E, D = ns.Engine, ns.Dungeons
+	if not (D and D.GuideEnabled and D.GuideEnabled() and E and E.GetGuide) then return nil end
+	local active = E.GetGuide()
+	return active and elsewhere(active).protected[q] or nil
 end
 
 local AHEAD = { now = true, future = true, later = true }
@@ -355,7 +378,9 @@ function Plan.Unneeded()
 		elseif (status == "later" or (status == "other" and r.via == "later")) and grey(C, q, level) and E and E.GreyLeftOut and E.GreyLeftOut(r.guide, q, level) then
 			status = "grey"
 		end
-		if (NEVER[status] or status == "grey") and not Plan.OpensAhead(q) then out[#out + 1] = { quest = q, title = C.GetQuestTitle(q), status = status } end
+		if (NEVER[status] or status == "grey") and not Plan.DungeonGuideForQuest(q) and not Plan.OpensAhead(q) then
+			out[#out + 1] = { quest = q, title = C.GetQuestTitle(q), status = status }
+		end
 	end
 	return out
 end
