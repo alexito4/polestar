@@ -5,6 +5,7 @@ local ADDON, ns = ...
 local L = ns.L
 local Plan = {}
 ns.RoutePlan = Plan
+ns.RegisterDefaults("behavior", { protectOpenGuideQuests = true })
 local plans = {} -- guide -> its route (build), until Plan.Invalidate
 local others -- the other tabs' routes and the open dungeons' quests (elsewhere), until Plan.Invalidate
 local uses = {} -- guide id -> its chain's quests (chainQuests; false: it can't say), until Plan.Invalidate
@@ -363,8 +364,8 @@ end
 -- guide actually open in a tab, including work with no scheduled hand-in.
 function Plan.Cleanup()
 	local list = Plan.Unneeded()
-	if not list then return nil end
-	local open, out = Plan.OpenGuideQuests(), {}
+	if not list or not Plan.ProtectionOn() then return list end
+	local open, out = Plan.ProtectedQuestGuides(), {}
 	for _, entry in ipairs(list) do
 		if not open[entry.quest] then out[#out + 1] = entry end
 	end
@@ -766,7 +767,13 @@ local function guideQuests(set, g, player, skipDungeons)
 	end
 end
 
-function Plan.OpenGuideQuests()
+local noProtectedQuests = {}
+function Plan.ProtectionOn()
+	return ns.Get("behavior.protectOpenGuideQuests") ~= false
+end
+
+function Plan.ProtectedQuestGuides()
+	if not Plan.ProtectionOn() then return noProtectedQuests end
 	if openQuestGuides then return openQuestGuides end
 	local E, G = ns.Engine, ns.Guides
 	local player, quests = ns.Compat.GetPlayerInfo() or {}, {}

@@ -204,7 +204,7 @@ local function row(i)
 	r.Why:SetJustifyH("LEFT")
 	r.Why:SetWordWrap(false)
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
-		if ns.RoutePlan.OpenGuideQuests()[self.psQuest] then
+		if ns.RoutePlan.ProtectedQuestGuides()[self.psQuest] then
 			UI.LayoutQuestRoom()
 			return
 		end
@@ -328,7 +328,8 @@ function UI.LayoutQuestRoom()
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif elsewhere then
 			F.Hint:SetText(#list == 0 and L["The route hands in every finished quest in your log."]
-				or L["Guide me routes your finished quests, nearest first. Quests in open guides are kept."])
+				or (ns.RoutePlan.ProtectionOn() and L["Guide me routes your finished quests, nearest first. Quests in open guides are kept."]
+					or L["Finished, and the route ahead never hands these in: here is who takes each. Guide me leads you to them, nearest first. A grey one gives almost no XP any more: abandon it if you won't pass by."]))
 		elseif #list == 0 then
 			F.Hint:SetText(L["No quests in your log are ready to hand in."])
 		else
@@ -341,15 +342,17 @@ function UI.LayoutQuestRoom()
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif #list == 0 then
 			F.Hint:SetText(L["No quests suggested for cleanup."])
-		else
+		elseif ns.RoutePlan.ProtectionOn() then
 			F.Hint:SetText(L["Quests in open guides are kept. Abandon asks in the game's own window first."])
+		else
+			F.Hint:SetText(L["The route doesn't need these: it never hands them in, or they give no XP any more. Abandon asks in the game's own window first."])
 		end
 	end
 	local top = HEAD_H + 12 + F.Hint:GetStringHeight() + 12
 	local rowW = WIDTH - PAD * 2
 	local y, guided = 0, carried and list ~= nil and #list > 0
 	local itemActions, selected = false, {}
-	local open = (carried or mode == "offroute") and ns.RoutePlan.OpenGuideQuests() or nil
+	local open = (carried or mode == "offroute") and ns.RoutePlan.ProtectedQuestGuides() or nil
 	for i, u in ipairs(list or {}) do
 		local r = row(i)
 		r:ClearAllPoints()
@@ -478,8 +481,12 @@ end
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
 ns.RegisterEvent("QUEST_LOG_UPDATE", function() UI.LayoutQuestRoom() end)
-ns.On("TABS_CHANGED", function()
+local function refreshQuests()
 	if F and F:IsShown() and F.psMode ~= "items" then UI.LayoutQuestRoom() end
+end
+ns.On("TABS_CHANGED", refreshQuests)
+ns.On("SETTING_CHANGED", function(path)
+	if path == "behavior.protectOpenGuideQuests" or path == "behavior" or path == "" then refreshQuests() end
 end)
 
 local refreshQueued = false

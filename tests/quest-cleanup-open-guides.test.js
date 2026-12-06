@@ -74,3 +74,28 @@ emit({ rows = shown(), calls = calls })
 	assert.equal(result.rows['7005'].abandon, true);
 	assert.deepEqual(result.calls, [7005]);
 });
+
+test('the protection setting restores stock cleanup, including for a finished quest', () => {
+	const result = run(`
+E.OpenTab("test/side", false)
+P.UI.ShowQuestRoom()
+P.Set("behavior.protectOpenGuideQuests", false)
+local cleanup = shown()
+P.UI.ShowQuestRoom("carried")
+local carried = shown()
+local calls = {}
+P.Compat.AskAbandonQuest = function(q) calls[#calls + 1] = q; return true end
+for _, row in ipairs(PolestarQuestRoom.rows) do
+	if row:IsShown() and row.psQuest == 7003 then row.Abandon:GetScript("OnClick")(row.Abandon) end
+end
+P.Set("behavior.protectOpenGuideQuests", true)
+local protected = shown()
+P.UI.ShowQuestRoom()
+emit({ cleanup = cleanup, carried = carried, calls = calls, protected = protected, restored = shown() })
+`);
+	assert.deepEqual(Object.keys(result.cleanup), ['7001', '7002', '7003']);
+	assert.equal(result.carried['7003'].abandon, true);
+	assert.deepEqual(result.calls, [7003]);
+	assert.deepEqual(result.protected['7003'], { reason: 'In your open guide · Side guide', abandon: false });
+	assert.deepEqual(Object.keys(result.restored), ['7002']);
+});

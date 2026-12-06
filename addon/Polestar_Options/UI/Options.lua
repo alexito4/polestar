@@ -605,6 +605,9 @@ add({ page = QUESTING, tab = L["Quests"], section = L["Quest log"], controls = {
 	{ kind = "toggle", key = "ui.newInForever", label = L["Mark quests new in Forever"],
 		help = L["A small infinity mark beside the name of a quest Forever added, in the guide, While you're here, the Codex and quest tooltips."],
 		search = "new in forever, infinity, new quest, forever quest, mark, badge" },
+	{ kind = "toggle", key = "behavior.protectOpenGuideQuests", label = L["Protect quests in open guides"],
+		help = L["Keep quests used by any open guide out of quest log cleanup. Turn this off to use the standard cleanup suggestions."],
+		search = "abandon, make room, quest log, other tabs" },
 } }, true)
 add({ page = QOL, tab = L["Leveling"], section = L["Trainers"], controls = { trainReminder() } }, true)
 
