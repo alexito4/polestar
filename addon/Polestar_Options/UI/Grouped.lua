@@ -74,7 +74,7 @@ G.TREE = {
 	{ key = "look", label = L["Look"], iconPage = "theme",
 		pages = { "guidewindow", "theme", "arrow", "mappins", "routelines", "buttons", "alerts", "trackers" } },
 	{ key = "setup", label = L["Setup"], iconPage = "profiles",
-		pages = { "language", "profiles", "gamepad" } },
+		pages = { "customizations", "language", "profiles", "gamepad" } },
 	-- What Polestar works with from outside it: other addons, other
 	-- players' guides, and the recorder that feeds guide authors.
 	{ key = "addons", label = L["Add-ons"], iconPage = "integrations",

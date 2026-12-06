@@ -9,7 +9,10 @@ The combined Windows playtest branch is [windows-playtest-all-open-guides](https
 | Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
 | Hand in quests in this zone | `751de7a47` | [PR #4313](https://github.com/fitzforge/polestar/pull/4313) was closed in favor of stock nearest-first hand-ins. The fork retains the zone filter. |
 | Review and guide quests from bag items | `002d70907`, `4152175bd`, `739b939b2` | Uses the stock Lookup and hand-in planners. No upstream PR yet. |
-| While you're here across open guides | `c1f862652` | Related to [#2783](https://github.com/fitzforge/polestar/issues/2783), [#4701](https://github.com/fitzforge/polestar/issues/4701), and [PR #5129](https://github.com/fitzforge/polestar/pull/5129). The fork checks eligible work beyond the live step of a tab. |
-| Protect open-guide quests during cleanup | [Changelog fragment](../changes/quest-cleanup-open-guides.md) | No upstream PR yet. |
+| While you're here across open guides | `c1f862652`, `6062e9a48` | Related to [#2783](https://github.com/fitzforge/polestar/issues/2783), [#4701](https://github.com/fitzforge/polestar/issues/4701), and [PR #5129](https://github.com/fitzforge/polestar/pull/5129). The fork checks eligible work beyond the live step of a tab. |
+| Protect open-guide quests during cleanup | `a7fdc6ee6`, `aea558a4a` | No upstream PR yet. |
+| Customizations settings page | [Settings registration](../addon/Polestar_Options/UI/Options.lua) | Fork only. The page links to the existing settings and feature actions. |
+
+Settings → Setup → Customizations shows the fork controls together. Each switch edits the same saved value as its canonical control. PRs include the canonical controls with their features. Carry the Customizations page as a separate fork commit.
 
 When syncing with upstream, compare each customization with its PR and the new `next` tip before carrying it forward. Keep one commit or a named series per customization, and record the commit verified on the PC in the deployment receipt.
