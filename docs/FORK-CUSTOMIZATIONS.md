@@ -41,6 +41,6 @@ Latest verified install: `dd9519a18c5759acf7705091b45678cf9236e7f4`. The [instal
 
 Farming Lookup candidate: `751e239e04a82ed8654afc4cca97309d20f92e3f`. The combined build passed its focused tests and a Lua smoke test with the official data packs. Deployment is pending because the Windows T3 link was unreachable and the recorded SSH route timed out. The deployment request never ran on the PC. After installing and verifying this revision, fully relaunch WoW to load the new Lua file referenced by Lookup's XML manifest.
 
-Dungeon Guide is pending Windows verification alongside Farming Lookup.
+Combined candidate: `3d67f66d9c46799a35d98993f950a5d99ca3bdcd` includes Dungeon Guide and Farming Lookup. The Dungeon Guide smoke test covered quest protection, the in-instance tracker, and same-tab hand-ins with the official data packs. Two Stratholme pickup tests failed identically on the previous build with those packs. The Windows T3 link remained unreachable and the recorded SSH route timed out. Install this combined candidate when the PC is reachable, then fully relaunch WoW so it loads Farming Lookup's new Lua file.
 
 When syncing with upstream, compare each customization with its PR and the new `next` tip before carrying it forward. Keep one commit or a named series per customization, and record the commit verified on the PC in the deployment receipt.
