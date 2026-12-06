@@ -1508,8 +1508,8 @@ local function placeGuide(def)
 end
 
 -- A planner kind's guide, in the shape the rest of Lookup's guides take.
-local function plannedGuide(kind, id)
-	local def, err = planners[kind](id)
+local function plannedGuide(kind, id, option)
+	local def, err = planners[kind](id, option)
 	if not def then return nil, err end
 	if type(def.steps) ~= "table" or #def.steps == 0 then return nil, "noguide" end
 	def.id = Lookup.GuideId(kind, id)
@@ -1523,7 +1523,7 @@ end
 function Lookup.BuildGuide(kind, id, ranked)
 	if planners[kind] then
 		if id == nil then return nil, "unknown" end
-		return plannedGuide(kind, id)
+		return plannedGuide(kind, id, ranked)
 	end
 	local C = Codex()
 	if not (C and kind and id ~= nil) then return nil, "unknown" end

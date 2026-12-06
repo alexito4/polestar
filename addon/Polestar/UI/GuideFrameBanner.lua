@@ -615,7 +615,11 @@ ns.UI.GuideFrame.Part(function(GF)
 			banner.Icon:SetTexture(Theme.Media("icon-accept"))
 			local text = string.format(L["Quest log full: this step takes %d, and there is room for %d."], n.take, n.free)
 			local names = {}
-			for i, d in ipairs(n.drop) do names[i] = ns.Quoted(d.title) or ("#" .. d.quest) end
+			for _, d in ipairs(n.drop) do
+				if not ns.RoutePlan.DungeonGuideForQuest(d.quest) then
+					names[#names + 1] = ns.Quoted(d.title) or ("#" .. d.quest)
+				end
+			end
 			if #names > 0 then text = text .. "\n" .. string.format(L["Room to make: %s"], table.concat(names, ", ")) end
 			banner.Text:SetText(text)
 			placeLink(banner.Jump, L["Make room"], 0, -4)

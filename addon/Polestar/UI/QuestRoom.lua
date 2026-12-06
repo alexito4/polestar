@@ -185,6 +185,10 @@ local function row(i)
 	r.Why:SetJustifyH("LEFT")
 	r.Why:SetWordWrap(false)
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
+		if ns.RoutePlan.DungeonGuideForQuest(self.psQuest) then
+			UI.LayoutQuestRoom()
+			return
+		end
 		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
 	end, { ghost = true, danger = true, height = 24 })
 	r.Abandon:SetPoint("RIGHT", r, "RIGHT", 0, 0)
@@ -312,6 +316,13 @@ function UI.LayoutQuestRoom()
 			r.Why:SetText(why)
 			r.Abandon:Show()
 		end
+		local owner = ns.RoutePlan.DungeonGuideForQuest(u.quest)
+		if owner then
+			local why = L["In your open guide · %s"]:format(owner.title or owner.id)
+			r.Why:SetText(why)
+			r.psTip = { why }
+			r.Abandon:Hide()
+		end
 		-- Both lines to the Abandon button, or the row's end without it: cut short past it (the tooltip has them whole).
 		local textW = rowW - (r.Abandon:IsShown() and (r.Abandon:GetWidth() + 8) or 0)
 		textW = textW - dungeonButton(r, u.quest, r.Abandon:IsShown() and r.Abandon or nil)
@@ -370,3 +381,6 @@ end
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
 ns.RegisterEvent("QUEST_LOG_UPDATE", function() UI.LayoutQuestRoom() end)
+ns.On("TABS_CHANGED", function()
+	if ns.Dungeons.GuideEnabled() then UI.LayoutQuestRoom() end
+end)
