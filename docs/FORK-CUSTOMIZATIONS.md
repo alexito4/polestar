@@ -1,6 +1,6 @@
 # Polestar fork customizations
 
-The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). Its upstream base is [`401707b275a74f9d4535acb4477da373e46a05ea`](https://github.com/fitzforge/polestar/commit/401707b275a74f9d4535acb4477da373e46a05ea) on `next`.
+The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). It includes upstream [`b2c24d5574e571568a0faa07aa25f00d90629730`](https://github.com/fitzforge/polestar/commit/b2c24d5574e571568a0faa07aa25f00d90629730) on `next`, which reports version 0.4.5.
 
 | Customization | Fork changes | Upstream relationship |
 |---|---|---|
@@ -9,8 +9,8 @@ The combined Windows playtest branch is [windows-playtest-all-open-guides](https
 | Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
 | Hand in quests in this zone | `751de7a47` | [PR #4313](https://github.com/fitzforge/polestar/pull/4313) was closed in favor of stock nearest-first hand-ins. The fork retains the zone filter. |
 | Review and guide quests from bag items | `002d70907`, `4152175bd`, `739b939b2` | Uses the stock Lookup and hand-in planners. No upstream PR yet. |
-| While you're here across open guides | `c1f862652`, `6062e9a48` | Related to [#2783](https://github.com/fitzforge/polestar/issues/2783), [#4701](https://github.com/fitzforge/polestar/issues/4701), and [PR #5129](https://github.com/fitzforge/polestar/pull/5129). The fork checks eligible work beyond the live step of a tab. |
-| Protect open-guide quests during cleanup | `a7fdc6ee6`, `aea558a4a` | No upstream PR yet. |
+| While you're here across open guides | `c1f862652`, `6062e9a48` | [PR #5129](https://github.com/fitzforge/polestar/pull/5129) merged and covers item drops from the live steps of open tabs. The fork's Full mode checks eligible work beyond those steps. Related to [#2783](https://github.com/fitzforge/polestar/issues/2783) and [#4701](https://github.com/fitzforge/polestar/issues/4701). |
+| Protect open-guide quests during cleanup | `a7fdc6ee6`, `aea558a4a` | Upstream [#4012](https://github.com/fitzforge/polestar/pull/4012) covers side guides in cleanup. The fork's protections also apply to single and bulk abandonment in the quest room. No fork PR yet. |
 | Profession farming in Lookup | Original `06e09f628` integrated as `669426a51`. The catalog expansion is on `farming-lookup-catalog` at `e50b31415`, based on upstream `18d07bdd3`, and integrated as `8b2f6fb6d` and `a6e2e1600`. Includes six cloth loops, disenchant sources, native gathering areas, and mapped herb and ore nodes. | No upstream PR yet. |
 | Dungeon Guide from pickup through turn-ins | Standalone `203299fe6` on upstream `0648033b8`, integrated as `3599571a5`. | No upstream PR yet. |
 | Customizations settings page | [Settings registration](../addon/Polestar_Options/UI/Options.lua) | Fork only. The page links to the existing settings and feature actions. |

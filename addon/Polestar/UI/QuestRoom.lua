@@ -1,6 +1,6 @@
 -- Make room in the quest log: a small window listing the quests in the log
--- suggested for cleanup (RoutePlan.Cleanup protects quests in open guides),
--- each with its reason (what it is
+-- that no open route needs (RoutePlan.Unneeded: no tab's route nor a dungeon
+-- open in a tab hands them in, or grey), each with its reason (what it is
 -- worth, RoutePlan.Worth, where known) and its own Abandon button. A press asks
 -- through the game's own confirmation (Compat.AskAbandonQuest); nothing is
 -- ever abandoned without it. Opened by the guide window's full-log notice
@@ -12,33 +12,30 @@
 -- (RoutePlan.Carried(true); the Make room list's own button switches to it
 -- while it has any, and back): every finished quest in the log, each
 -- with who takes it and where (RoutePlan.Ender) and what it gives now; a
--- grey one outside the open guides keeps its Abandon button. "Guide me" opens a hand-in
--- guide for all of them (Lookup/Handins.lua, planner kind "carried", id
--- "log": grouped enders in an estimated travel order, unknown locations
--- kept for manual hand-in).
--- A quest kept for a later guide says so; choosing Guide me still includes
--- it, because this is the player's explicit all-finished-quests route.
+-- grey one says so and keeps its Abandon button. A quest's arrow opens a
+-- guide for its hand-in (Lookup planner "carried", id = quest id).
+-- "Guide me to all" uses the same planner with id "log": it groups
+-- recipients in an estimated travel order, including quests kept for a
+-- later guide. Both actions keep unknown locations for manual hand-in.
 -- UI.ShowQuestRoom("elsewhere"): the same list for only the finished quests
 -- no open route hands in (RoutePlan.Carried), matching the guide window's
--- "to hand in elsewhere" row. Guide me still opens the all-ready guide.
+-- "to hand in elsewhere" row. "Guide me to all" still guides the whole log.
 --
--- The end of a leveling guide opens two more lists (the guide window's end
--- card, the guide-end window): UI.ShowQuestRoom("later", guideId), "Carried
--- to later guides" (Engine.CarriedQuests: each with the guide that hands it
--- in, no Abandon, kept), and UI.ShowQuestRoom("offroute", guideId), "Not
--- part of your route" (RoutePlan.OffRoute: quests no guide of the route
--- takes, works or hands in, each with its Abandon button, for the player to
--- keep or abandon).
+-- The end of a leveling guide opens one more (the guide window's end card,
+-- the guide-end window): UI.ShowQuestRoom("end", guideId), "Quests in your
+-- log", in two sections (#5156): "Carried on" (Engine.CarriedQuests: each
+-- with the guide that hands it in, no Abandon, kept), then "Not part of your
+-- route" (RoutePlan.OffRoute: quests no guide of the route takes, works or
+-- hands in, each with its Abandon button, for the player to keep or
+-- abandon). A section with no quests is left out. UI.ShowQuestRoom("offroute")
+-- is the second alone (the guide window's cleanup nudge on a step).
 --
 -- The quests scroll in a list of at most MAX_ROWS rows, and never so tall
 -- that the window passes the screen's edge (MARGIN clear above and below: a
 -- full log of 40 at UI scale 1 on a 768-high screen): the title, the ✕,
--- the switch and Guide me stay in reach under it. Every row shows the
+-- the switch and "Guide me to all" stay in reach under it. Every row shows the
 -- quest's tooltip on hover (UI.QuestTip, its second line under it), so a
 -- title or a second line cut short reads whole there.
---
--- UI.ShowQuestRoom("items"): review the carried quest items and choose which
--- ones to guide. Item review has no bag or merchant actions.
 --
 -- Built on first use; colours are Theme tokens only.
 
@@ -54,8 +51,20 @@ local ROW_GAP = 6
 local MAX_ROWS = 9 -- rows in view at most; more scroll
 local MARGIN = 24 -- kept clear above and below the window on a short screen
 local BUTTON_H = 28
+local FOOT_GAP = 16 -- between the footer's two buttons, as between the settings footer's groups
 
 local F
+local picked = {}       -- questId -> true: quests the player ticked to abandon (#5077)
+local shownQuests = {}  -- ordered quest ids currently shown in tidy mode
+
+-- What a quest's hand-in status means for the player.
+local WHY = {
+	missed = L["The route passed its hand-in"],
+	skipped = L["You skipped its hand-in"],
+	unplanned = L["Not handed in on this route"],
+	grey = L["Grey: no XP any more"],
+}
+
 local ITEM_STATUS = {
 	ready = L["Hand in"], finish = L["Finish quest"], start = L["Start quest"],
 	leftover = L["Likely leftover"], keep = L["Keep"], unknown = L["Check manually"],
@@ -68,6 +77,45 @@ local WHY = {
 	unplanned = L["Not handed in on this route"],
 	grey = L["Grey: no XP any more"],
 }
+
+local function protectedQuest(q)
+	local plan = ns.RoutePlan
+	return plan.DungeonGuideForQuest(q) or plan.ProtectedQuestGuides()[q]
+end
+
+local function syncPicked()
+	if not (F and F.AbandonPicked) then return end
+	local count, total = 0, #shownQuests
+	for i = 1, total do
+		if picked[shownQuests[i]] then count = count + 1 end
+	end
+	W.SetButtonText(F.SelectAll, count > 0 and count == total and L["Clear"] or L["Select all"])
+	W.SetButtonText(F.AbandonPicked, count > 0 and L["Abandon selected (%d)"]:format(count) or L["Abandon selected"])
+	F.AbandonPicked:SetEnabled(count > 0)
+	F.AbandonPicked:SetAlpha(count > 0 and 1 or 0.45)
+end
+
+local function abandonPicked()
+	local toDrop = {}
+	for i = 1, #shownQuests do
+		local q = shownQuests[i]
+		if picked[q] and not protectedQuest(q) then toDrop[#toDrop + 1] = q end
+	end
+	if #toDrop == 0 then return end
+	local dropped = 0
+	for i = 1, #toDrop do
+		local q = toDrop[i]
+		if ns.Compat.AbandonQuest and ns.Compat.AbandonQuest(q) then
+			picked[q] = nil
+			dropped = dropped + 1
+		end
+	end
+	if dropped == 0 then
+		if not ns.Compat.AskAbandonQuest(toDrop[1]) then ns.Print(L["Abandon it from your quest log."]) end
+		return
+	end
+	UI.LayoutQuestRoom()
+end
 
 local function build()
 	F = CreateFrame("Frame", "PolestarQuestRoom", ns.UIParent)
@@ -109,11 +157,11 @@ local function build()
 
 	-- The quests, in a list that scrolls when they don't fit (What's new's
 	-- way): it spans to the window's right edge, so its bar sits in the margin
-	-- beside the rows' Abandon buttons.
+	-- beside the rows' buttons.
 	F.List = W.Scroll(F)
 	F.List.Child:SetWidth(WIDTH - PAD * 2)
 
-	F.GuideMe = W.Button(F, L["Guide me"], function()
+	F.GuideMe = W.Button(F, L["Guide me to all"], function()
 		if F.psMode == "items" then
 			local gid, why = ns.QuestBag.Start(F.psItems)
 			if gid then F:Hide()
@@ -121,19 +169,34 @@ local function build()
 			elseif why == "combat" then ns.Print(L["Wait until combat ends to load the quest data."])
 			else ns.Print(L["Could not open a guide for these quest items."]) end
 		elseif UI.GuideCarried() then F:Hide() end
-	end, { height = 28 })
+	end, { height = BUTTON_H })
 	F.GuideMe.psTip = L["Hand in your finished quests"]
-	F.GuideMe.psTipLines = { L["Guide me opens a travel order for all finished quests in your log, including those kept for a later guide."] }
+	F.GuideMe.psTipLines = { L["A travel order for every finished quest in your log, including those kept for a later guide."] }
 	F.GuideMe:Hide()
 	-- Between the two lists: the finished quests while Make room is shown, and back.
 	F.Switch = W.Button(F, "", function()
 		if F.psMode == "items" then UI.ShowQuestRoom(F.psReturnMode, F.psReturnGuide)
 		else UI.ShowQuestRoom(F.psMode ~= "carried" and F.psMode ~= "elsewhere" and "carried" or nil) end
-	end, { ghost = true, height = 28 })
+	end, { height = BUTTON_H })
+	F.Bag = W.Button(F, L["Quest items"], function() UI.ShowQuestRoom("items") end, { ghost = true, height = BUTTON_H })
 	F.Switch:Hide()
-	F.Bag = W.Button(F, L["Quest items"], function() UI.ShowQuestRoom("items") end, { ghost = true, height = 28 })
+	-- Tidy-list bulk actions (#5077): tick quests to abandon in one click.
+	F.SelectAll = W.Button(F, L["Select all"], function()
+		local all = #shownQuests > 0
+		for i = 1, #shownQuests do
+			if not picked[shownQuests[i]] then all = false; break end
+		end
+		for i = 1, #shownQuests do picked[shownQuests[i]] = not all or nil end
+		for _, r in ipairs(F.rows) do
+			if r:IsShown() and r.Check:IsShown() then r.Check:SetChecked(not all) end
+		end
+		syncPicked()
+	end, { ghost = true, height = 28 })
+	F.SelectAll:Hide()
+	F.AbandonPicked = W.Button(F, L["Abandon selected"], abandonPicked, { danger = true, height = 28 })
+	F.AbandonPicked:Hide()
 
-	F.rows = {}
+	F.rows, F.heads = {}, {}
 	F:SetScript("OnShow", function(self) Anim.To(self, "alpha", 0, 1, Anim.FAST, "out") end)
 	ns.CloseOnEscape("PolestarQuestRoom")
 	if ns.Gamepad and ns.Gamepad.Register then ns.Gamepad.Register(F, {}) end
@@ -142,10 +205,6 @@ end
 -- A row: the quest's tooltip (UI.QuestTip), its lines under it (psTip, else
 -- its second line; whole where the row cuts it short).
 local function rowEnter(self)
-	if self.psItem then
-		W.ItemTip(self, self.psItem, function(tip) W.TooltipLines(tip, self.psTip) end, "ANCHOR_RIGHT")
-		return
-	end
 	if not self.psQuest then return end
 	local lines = self.psTip or { self.Why:GetText() }
 	-- A dungeon's quest, or one of the nearest prerequisites before one (Dungeons/Mark.lua).
@@ -161,30 +220,32 @@ local function rowEnter(self)
 end
 
 -- The row's dungeon button: shown for a dungeon's quest or one needed before
--- one (Dungeons.QuestMark), it opens that dungeon's page. -> its width and gap, or 0
-local function dungeonButton(r, quest, right)
+-- one (Dungeons.QuestMark), it opens that dungeon's page.
+local function dungeonButton(r, quest)
 	local D = ns.Dungeons
 	local m = D and D.QuestMark and D.QuestMark(quest)
 	local b = r.Dungeon
-	b:ClearAllPoints()
-	if not m then b:Hide(); return 0 end
+	if not m then b:Hide(); return end
 	b.psKey = m.key
 	b.psTip, b.psTipLines = D.MarkTooltip(quest), { L["Click to open its dungeon page."] }
-	if right then b:SetPoint("RIGHT", right, "LEFT", -6, 0) else b:SetPoint("RIGHT", r, "RIGHT", 0, 0) end
 	b:Show()
-	return b:GetWidth() + 6
 end
 
 -- A Make room or Not part of your route row: its plain-word worth
--- (RoutePlan.Worth) on the row, else why the route leaves it; the tooltip
--- has both and what it gives now. -> row line, tooltip lines
+-- (RoutePlan.Worth) on the row, else why the route leaves it; the XP it gives
+-- now in the row's right column; the tooltip has them all. -> row line,
+-- tooltip lines, XP text | nil
 local function worthWhy(quest, status)
 	local P, _, worth, xp = ns.RoutePlan
 	if P.Worth then _, worth, xp = P.Worth(quest) end
 	local tip = { status }
 	if worth and worth ~= status then tip[2] = worth end
-	if xp and xp > 0 then tip[#tip + 1] = L["%s XP"]:format(ns.Thousands(xp)) end
-	return worth or status, tip
+	local gives
+	if xp and xp > 0 then
+		gives = L["%s XP"]:format(ns.Thousands(xp))
+		tip[#tip + 1] = gives
+	end
+	return worth or status, tip, gives
 end
 
 local function row(i)
@@ -195,6 +256,14 @@ local function row(i)
 	r:EnableMouse(true)
 	r:SetScript("OnEnter", rowEnter)
 	r:SetScript("OnLeave", function(self) W.HideTooltip(self) end)
+	r.Check = W.Checkbox(r, function(self)
+		local q = self:GetParent().psQuest
+		if not q then return end
+		picked[q] = self:GetChecked() and true or nil
+		syncPicked()
+	end)
+	r.Check:SetPoint("LEFT", r, "LEFT", 0, 0)
+	r.Check:Hide()
 	r.Title = W.Text(r, "label", "text")
 	r.Title:SetPoint("TOPLEFT", r, "TOPLEFT", 0, -2)
 	r.Title:SetJustifyH("LEFT")
@@ -203,15 +272,19 @@ local function row(i)
 	r.Why:SetPoint("TOPLEFT", r.Title, "BOTTOMLEFT", 0, -2)
 	r.Why:SetJustifyH("LEFT")
 	r.Why:SetWordWrap(false)
+	-- The XP the quest gives (worthWhy), where known: left of the row's buttons.
+	r.XP = W.Text(r, "note", "textDim")
+	r.XP:SetJustifyH("RIGHT")
+	r.XP:SetWordWrap(false)
+	r.XP:Hide()
+	r.GuideMe = W.IconButton(r, "icon-goto", 24, L["Guide me to this hand-in"], function()
+		if UI.GuideCarried(r.psQuest) then F:Hide() end
+	end)
+	r.GuideMe.psPadLabel = r.GuideMe.psTip
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
-		local Plan = ns.RoutePlan
-		if Plan.DungeonGuideForQuest(self.psQuest) or Plan.ProtectedQuestGuides()[self.psQuest] then
-			UI.LayoutQuestRoom()
-			return
-		end
+		if protectedQuest(self.psQuest) then UI.LayoutQuestRoom(); return end
 		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
 	end, { ghost = true, danger = true, height = 24 })
-	r.Abandon:SetPoint("RIGHT", r, "RIGHT", 0, 0)
 	r.Dungeon = W.IconButton(r, "icon-dungeon", 24, nil, function(self)
 		if self.psKey and ns.Dungeons and ns.Dungeons.Open then ns.Dungeons.Open(self.psKey) end
 	end, 16)
@@ -230,45 +303,71 @@ local function row(i)
 end
 
 -- One row's second line in the "carried" list: who takes it in and where,
--- and what it gives now (or that it is grey).
+-- and what it gives now (or that it is grey). -> line, whether the hand-in's
+-- place is known (the row's arrow shows only then)
 local function carriedWhy(c)
 	local e = ns.RoutePlan.Ender(c.quest)
 	local where = e and (e.zone and L["%s, %s"]:format(e.name or "", e.zone) or e.name) or L["Where it is turned in is not known"]
-	if c.grey then return L["Grey: no XP any more"] .. "  \194\183  " .. where end
-	if c.xp and c.xp > 0 then return where .. "  \194\183  " .. L["%s XP"]:format(ns.Thousands(c.xp)) end
-	return where
+	if c.grey then return L["Grey: no XP any more"] .. "  \194\183  " .. where, e ~= nil end
+	if c.xp and c.xp > 0 then return where .. "  \194\183  " .. L["%s XP"]:format(ns.Thousands(c.xp)), e ~= nil end
+	return where, e ~= nil
 end
 
--- One row's second line in the "later" list: the guide that hands it in.
+-- One row's second line in the end's "Carried on" section: where the guide that hands it in is, by its zone
+-- and levels ("Finished in Stranglethorn Vale (39–41)": a title of three zones is cut short in the row), and
+-- the tooltip's line with that guide's whole name. -> line, tooltip lines
 local function laterWhy(c)
 	local later = c.guideId and ns.Guides.Get(c.guideId)
-	return later and L["Handed in in %s"]:format(UI.GuideLabel(later)) or L["A later guide hands it in"]
+	if not later then return L["A later guide hands it in"] end
+	local full = L["Finished in %s"]:format(UI.GuideLabel(later))
+	local zone = later.zone and ns.Compat.MapName(later.zone) or later.zoneName
+	local lv = UI.GuideLevels(later)
+	if not (zone and lv) then return full end
+	return L["Finished in %s"]:format(zone .. " (" .. lv .. ")"), { full }
 end
 
--- The lists the guide's end opens (UI/GuideFrame.lua's end card, UI/GuideEnd.lua):
--- the quests a later guide hands in (Engine.CarriedQuests of the guide that
--- ended: keep them), and those no guide of the route uses (RoutePlan.OffRoute:
--- keep or abandon them). -> title, list, hint
-local function endList(mode, id)
+-- A section's head in the end's list: its name, and what to do with its quests under it.
+local function head(i)
+	local h = F.heads[i]
+	if h then return h end
+	h = CreateFrame("Frame", nil, F.List.Child)
+	h.Title = W.Text(h, "label", "accent")
+	h.Title:SetPoint("TOPLEFT", h, "TOPLEFT", 0, 0)
+	h.Title:SetJustifyH("LEFT")
+	h.Title:SetWordWrap(true)
+	h.Note = W.Text(h, "note", "textDim")
+	h.Note:SetPoint("TOPLEFT", h.Title, "BOTTOMLEFT", 0, -3)
+	h.Note:SetJustifyH("LEFT")
+	h.Note:SetWordWrap(true)
+	F.heads[i] = h
+	return h
+end
+
+-- The sections the guide's end opens (UI/GuideFrame.lua's end card, UI/GuideEnd.lua), for guide `id` (nil:
+-- the active tab's): the quests a later guide hands in (Engine.CarriedQuests: keep them), then those no guide
+-- of the route uses (RoutePlan.OffRoute: keep or abandon them); `offOnly`: the second alone, the guide
+-- window's cleanup nudge on a step. -> { { title, note, list, kind } }, the hint above them ("" with any
+-- section).
+local function endSections(id, offOnly)
 	local E = ns.Engine
 	id = id or (E.GetGuide and E.GetGuide() or {}).id
-	if mode == "later" then
-		local list = id and E.CarriedQuests and E.CarriedQuests(id) or {}
-		return L["Carried to later guides"], list,
-			#list == 0 and L["No quest in your log waits for a later guide."] or L["A later guide of your route hands these in: keep them."]
+	local out = {}
+	local carried = not offOnly and id and E.CarriedQuests and E.CarriedQuests(id) or {}
+	if #carried > 0 then
+		out[1] = { title = L["Carried on"], note = L["A later guide of your route hands these in: keep them."], list = carried, kind = "later" }
 	end
-	local list = ns.RoutePlan.OffRoute(id)
-	local hint
-	if list == nil then
-		hint = L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."]
-	elseif #list == 0 then
-		hint = L["Every quest in your log is part of your route."]
-	else
-		hint = L["No guide of your route takes, works or hands these in. Keep the ones you want; Abandon asks in the game's own window first."]
+	local off = ns.RoutePlan.OffRoute(id)
+	if off == nil then
+		out[#out + 1] = { title = L["Not part of your route"], list = {}, kind = "offroute",
+			note = L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."] }
+	elseif #off > 0 then
+		out[#out + 1] = { title = L["Not part of your route"], list = off, kind = "offroute",
+			note = L["No guide of your route takes, works or hands these in. Keep the ones you want; Abandon asks in the game's own window first."] }
 	end
-	return L["Not part of your route"], list, hint
+	return out, #out == 0 and L["Every quest in your log is part of your route."] or ""
 end
 
+-- Fill the list from the quest log as it is now.
 local function itemRow(r, item)
 	local label = ITEM_STATUS[item.status]
 	local where = item.recipient
@@ -287,6 +386,11 @@ local function itemRow(r, item)
 		local status = q.reason or ITEM_STATUS[q.status]
 		r.psTip[#r.psTip + 1] = status and (q.title .. "  \194\183  " .. status) or q.title
 	end
+	r.Check:Hide()
+	r.XP:Hide()
+	r.GuideMe:Hide()
+	r.Title:ClearAllPoints()
+	r.Title:SetPoint("TOPLEFT", r, "TOPLEFT", 0, -2)
 	r.Dungeon:Hide()
 	r.Abandon:Hide()
 	r.Select:SetShown(#item.actions > 0)
@@ -296,15 +400,15 @@ local function itemRow(r, item)
 	r.Why:SetWidth(width)
 end
 
--- Fill the list from the quest log as it is now.
 function UI.LayoutQuestRoom()
 	if not (F and F:IsShown()) then return end
 	local mode = F.psMode
 	local items = mode == "items"
 	local elsewhere = mode == "elsewhere"
 	local carried = mode == "carried" or elsewhere
-	local ending = mode == "later" or mode == "offroute"
-	local list
+	local ending = mode == "end" or mode == "offroute"
+	-- The list's sections: { title, note, list, kind }; only the end's have a head.
+	local sections, list
 	if items then
 		F.Title:SetText(L["Quest items"])
 		local loading
@@ -316,11 +420,18 @@ function UI.LayoutQuestRoom()
 			for _, entry in ipairs(list) do if #entry.actions > 0 then canGuide = true; break end end
 			F.Hint:SetText(canGuide and L["Select items to guide their quests."] or "")
 		end
-	elseif ending then
-		local title, hint
-		title, list, hint = endList(mode, F.psGuide)
-		F.Title:SetText(title)
+		sections = { { list = list } }
+	elseif mode == "end" then
+		local hint
+		sections, hint = endSections(F.psGuide)
+		F.Title:SetText(L["Quests in your log"])
 		F.Hint:SetText(hint)
+	elseif mode == "offroute" then
+		-- One section: its name the window's, its note the hint.
+		local sec = endSections(F.psGuide, true)[1]
+		F.Title:SetText(L["Not part of your route"])
+		F.Hint:SetText(sec and sec.note or L["Every quest in your log is part of your route."])
+		sections = { { list = sec and sec.list or {}, kind = "offroute" } }
 	elseif carried then
 		F.Title:SetText(L["Finished quests you're still carrying"])
 		local waiting
@@ -329,97 +440,201 @@ function UI.LayoutQuestRoom()
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif elsewhere then
 			F.Hint:SetText(#list == 0 and L["The route hands in every finished quest in your log."]
-				or (ns.RoutePlan.ProtectionOn() and L["Guide me routes your finished quests, nearest first. Quests in open guides are kept."]
-					or L["Finished, and the route ahead never hands these in: here is who takes each. Guide me leads you to them, nearest first. A grey one gives almost no XP any more: abandon it if you won't pass by."]))
+				or L["Your route leaves these finished quests behind. Pick a quest's arrow for its hand-in. Guide me to all includes every finished quest in your log. Grey quests give almost no XP any more. Abandon them if you won't pass by."])
 		elseif #list == 0 then
 			F.Hint:SetText(L["No quests in your log are ready to hand in."])
 		else
-			F.Hint:SetText(L["Every finished quest in your log, including those on your route. Guide me estimates a travel order; quests with unknown locations stay listed for manual hand-in. A grey one gives almost no XP any more."])
+			F.Hint:SetText(L["Pick a quest's arrow for its hand-in. Guide me to all estimates a travel order for every finished quest in your log. Unknown locations stay listed for manual hand-in. Grey quests give almost no XP any more."])
 		end
+		sections = { { list = list or {}, kind = "carried" } }
 	else
 		F.Title:SetText(L["Make room in your quest log"])
 		list = ns.RoutePlan.Cleanup()
 		if list == nil then
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif #list == 0 then
-			F.Hint:SetText(L["No quests suggested for cleanup."])
-		elseif ns.RoutePlan.ProtectionOn() then
-			F.Hint:SetText(L["Quests in open guides are kept. Abandon asks in the game's own window first."])
+			F.Hint:SetText(L["The route hands in every quest in your log."])
 		else
-			F.Hint:SetText(L["The route doesn't need these: it never hands them in, or they give no XP any more. Abandon asks in the game's own window first."])
+			F.Hint:SetText(L["The route doesn't need these: it never hands them in, or they no longer give XP. Abandon asks in the game's own window first."])
 		end
+		sections = { { list = list or {}, kind = "room" } }
 	end
-	local top = HEAD_H + 12 + F.Hint:GetStringHeight() + 12
+	-- No hint (the end's sections say theirs): the list starts under the band.
+	local hintH = (F.Hint:GetText() or "") ~= "" and (F.Hint:GetStringHeight() + 12) or 0
+	local top = HEAD_H + 12 + hintH
 	local rowW = WIDTH - PAD * 2
+	local tidy = not items and not carried and mode ~= "later"
+	shownQuests = {}
+	local inList = {}
 	local y, guided = 0, carried and list ~= nil and #list > 0
+	local ri, hi = 0, 0
 	local itemActions, selected = false, {}
-	local open = (carried or mode == "offroute") and ns.RoutePlan.ProtectedQuestGuides() or nil
-	for i, u in ipairs(list or {}) do
-		local r = row(i)
-		r:ClearAllPoints()
-		r:SetPoint("TOPLEFT", F.List.Child, "TOPLEFT", 0, -y)
-		r:SetWidth(rowW)
-		if items then
-			itemRow(r, u)
-			if #u.actions > 0 then
-				itemActions = true
-				if F.psItems[u.id] then selected[u.id] = true end
-			end
-		else
-			r.psItem = nil
-			r.Select:Hide()
-			r.Title:SetText(u.title or ("#" .. u.quest))
-			r.psTip = nil
-			if mode == "later" then
-				-- A later guide hands it in: kept, no Abandon.
-				r.Why:SetText(laterWhy(u))
-				r.Abandon:Hide()
-			elseif mode == "offroute" then
-				local why
-				why, r.psTip = worthWhy(u.quest, u.ready and L["Finished: no guide of your route hands it in"] or L["Not in any guide of your route"])
-				r.Why:SetText(why)
-				r.Abandon:Show()
-			elseif carried then
-				local where = carriedWhy(u)
-				if u.keptFor then
-					local why = L["Kept for %s: the route hands it in there."]:format(u.keptFor)
-					r.Why:SetText(why)
-					r.psTip = { why, where }
-				else
-					r.Why:SetText(where)
-				end
-				r.Abandon:SetShown(u.grey)
-			else
-				local why
-				if u.status == "grey" then why = WHY.grey else why, r.psTip = worthWhy(u.quest, WHY[u.status]) end
-				r.Why:SetText(why)
-				r.Abandon:Show()
-			end
-			local owner = ns.RoutePlan.DungeonGuideForQuest(u.quest) or (open and open[u.quest])
-			if owner then
-				local why = L["In your open guide · %s"]:format(owner.title or owner.id)
-				local details = r.psTip or { r.Why:GetText() }
-				table.insert(details, 1, why)
-				r.Why:SetText(why)
-				r.psTip = details
-				r.Abandon:Hide()
-			end
-			-- Both lines to the Abandon button, or the row's end without it: cut short past it (the tooltip has them whole).
-			local textW = rowW - (r.Abandon:IsShown() and (r.Abandon:GetWidth() + 8) or 0)
-			textW = textW - dungeonButton(r, u.quest, r.Abandon:IsShown() and r.Abandon or nil)
-			r.Title:SetWidth(textW)
-			r.Why:SetWidth(textW)
-			r.Abandon.psQuest, r.psQuest = u.quest, u.quest
+	for si, sec in ipairs(sections) do
+		if sec.title then
+			hi = hi + 1
+			local h = head(hi)
+			if si > 1 then y = y + 6 end
+			h:ClearAllPoints()
+			h:SetPoint("TOPLEFT", F.List.Child, "TOPLEFT", 0, -y)
+			h:SetWidth(rowW)
+			-- Widths before the heights: both wrap at the row's width.
+			h.Title:SetWidth(rowW)
+			h.Note:SetWidth(rowW)
+			h.Title:SetText(sec.title)
+			h.Note:SetText(sec.note or "")
+			local hh = h.Title:GetStringHeight() + 3 + h.Note:GetStringHeight()
+			h:SetHeight(hh)
+			h:Show()
+			y = y + hh + 8
 		end
-		r:Show()
-		y = y + ROW_H + ROW_GAP
+		for _, u in ipairs(sec.list) do
+			ri = ri + 1
+			local r = row(ri)
+			r:ClearAllPoints()
+			r:SetPoint("TOPLEFT", F.List.Child, "TOPLEFT", 0, -y)
+			r:SetWidth(rowW)
+			if items then
+				itemRow(r, u)
+				if #u.actions > 0 then
+					itemActions = true
+					if F.psItems[u.id] then selected[u.id] = true end
+				end
+			else
+				r.psItem = nil
+				r.Select:Hide()
+				local owner = protectedQuest(u.quest)
+				r.Title:SetText(u.title or ("#" .. u.quest))
+				r.psTip = nil
+				local xp, known = nil, false
+				local left = 0
+				-- Quests a later guide hands in are kept: no tick to abandon them.
+				if tidy and sec.kind ~= "later" and not owner then
+					shownQuests[#shownQuests + 1] = u.quest
+					inList[u.quest] = true
+					r.Check:SetChecked(picked[u.quest] == true)
+					r.Check:Show()
+					left = 26
+				else
+					r.Check:Hide()
+				end
+				r.Title:ClearAllPoints()
+				r.Title:SetPoint("TOPLEFT", r, "TOPLEFT", left, -2)
+				if sec.kind == "later" then
+					-- A later guide hands it in: kept, no Abandon.
+					local why
+					why, r.psTip = laterWhy(u)
+					r.Why:SetText(why)
+					r.Abandon:Hide()
+				elseif sec.kind == "offroute" then
+					local why
+					why, r.psTip, xp = worthWhy(u.quest, u.ready and L["Finished: no guide of your route hands it in"] or L["Not in any guide of your route"])
+					r.Why:SetText(why)
+					r.Abandon:Show()
+				elseif carried then
+					local where
+					where, known = carriedWhy(u)
+					if u.keptFor then
+						local why = L["Kept for %s: the route hands it in there."]:format(u.keptFor)
+						r.Why:SetText(why)
+						r.psTip = { why, where }
+					else
+						r.Why:SetText(where)
+					end
+					r.Abandon:SetShown(u.grey)
+				else
+					local why
+					if u.status == "grey" then
+						why = WHY.grey
+						xp = select(3, worthWhy(u.quest, why))
+						if u.fromGuide then r.psTip = { WHY.grey, L["From %s (guide you left)"]:format(u.fromGuide) } end
+					elseif u.fromGuide then
+						why, r.psTip, xp = worthWhy(u.quest, L["From %s (guide you left)"]:format(u.fromGuide))
+					elseif u.status == "missed" and u.guide then
+						why, r.psTip, xp = worthWhy(u.quest, L["Behind you (%s)"]:format(u.guide))
+					else
+						why, r.psTip, xp = worthWhy(u.quest, WHY[u.status])
+					end
+					r.Why:SetText(why)
+					r.Abandon:Show()
+				end
+				-- The visible buttons, right to left: on the finished-quest lists the
+				-- quest's Guide me (only where its hand-in's place is known: no arrow
+				-- that leads nowhere) takes the right edge and other icons go to its
+				-- left, then Abandon. The XP left of them all; both lines fit to its left.
+				if owner then
+					local why = L["In your open guide · %s"]:format(owner.title or owner.id)
+					local details = r.psTip or { r.Why:GetText() }
+					table.insert(details, 1, why)
+					r.Why:SetText(why)
+					r.psTip = details
+					r.Abandon:Hide()
+				end
+				dungeonButton(r, u.quest)
+				r.GuideMe:SetShown(carried and known)
+				local right, buttonW = nil, 0
+				for _, b in ipairs(carried and { r.GuideMe, r.Dungeon, r.Abandon } or { r.Abandon, r.Dungeon }) do
+					b:ClearAllPoints()
+					if b:IsShown() then
+						if right then b:SetPoint("RIGHT", right, "LEFT", -6, 0) else b:SetPoint("RIGHT", r, "RIGHT", 0, 0) end
+						right, buttonW = b, buttonW + b:GetWidth() + (buttonW > 0 and 6 or 8)
+					end
+				end
+				r.XP:ClearAllPoints()
+				r.XP:SetText(xp or "")
+				r.XP:SetShown(xp ~= nil)
+				if xp then
+					if right then r.XP:SetPoint("RIGHT", right, "LEFT", -8, 0) else r.XP:SetPoint("RIGHT", r, "RIGHT", 0, 0) end
+					local xpW = math.ceil(r.XP:GetStringWidth())
+					r.XP:SetWidth(xpW)
+					buttonW = buttonW + xpW + 8
+				end
+				local textW = rowW - buttonW
+				textW = textW - left
+				r.Title:SetWidth(textW)
+				r.Why:SetWidth(textW)
+				r.Abandon.psQuest, r.psQuest = u.quest, u.quest
+			end
+			r:Show()
+			y = y + ROW_H + ROW_GAP
+		end
 	end
-	for i = #(list or {}) + 1, #F.rows do F.rows[i]:Hide() end
+	for q in pairs(picked) do
+		if not inList[q] then picked[q] = nil end
+	end
+	for i = ri + 1, #F.rows do
+		local r = F.rows[i]
+		r.GuideMe:Hide()
+		r:Hide()
+	end
+	for i = hi + 1, #F.heads do F.heads[i]:Hide() end
+
 	-- Make room: every finished quest in the log, when there are any.
 	local finished = not (items or carried or ending) and ns.RoutePlan.Carried(true) or nil
 	local switch = items or carried or (finished ~= nil and #finished > 0)
-	local foot = switch and (BUTTON_H + ROW_GAP) or 0
-	if not items then foot = foot + BUTTON_H + ROW_GAP end
+	if items then F.psItems, guided = selected, itemActions end
+	local bulk = tidy and #shownQuests > 0
+	-- The footer, on one line: the switch at the left, Guide me to all at the
+	-- right. While they and the gap between are wider than the list, the
+	-- wider label is cut short, whole in its tooltip (the settings window
+	-- footer's way, W.CutWidestButtons); each gets its own width back first.
+	-- The tidy list's Select all and Abandon selected (#5077) take a line of
+	-- their own above it.
+	W.ShellUncutFooter(F.Switch)
+	W.ShellUncutFooter(F.GuideMe)
+	if switch then
+		W.SetButtonText(F.Switch, items and L["Quest log"] or carried and L["Make room in your quest log"] or L["Finished quests you're still carrying (%d)"]:format(#finished))
+	end
+	if (F.psItemButton or false) ~= items then
+		F.psItemButton = items
+		W.SetButtonText(F.GuideMe, items and L["Guide me"] or L["Guide me to all"])
+	end
+	F.GuideMe:SetEnabled(not items or next(selected) ~= nil)
+	local shown, need = {}, 0
+	if switch then shown[#shown + 1], need = F.Switch, F.Switch:GetWidth() end
+	if guided then shown[#shown + 1], need = F.GuideMe, need + F.GuideMe:GetWidth() + (switch and FOOT_GAP or 0) end
+	W.CutWidestButtons(shown, need - rowW)
+	local footerRows = (#shown > 0 and 1 or 0) + (bulk and 1 or 0)
+	local foot = (footerRows + (items and 0 or 1)) * (BUTTON_H + ROW_GAP)
 	-- The list: every row, at most MAX_ROWS of them in view, and no taller
 	-- than the screen leaves room for (MARGIN above and below the window).
 	local screen = UIParent:GetHeight() or 0
@@ -434,33 +649,34 @@ function UI.LayoutQuestRoom()
 	local under = top + view
 	F.GuideMe:ClearAllPoints()
 	F.GuideMe:SetPoint("TOPRIGHT", F, "TOPRIGHT", -PAD, -under)
-	F.GuideMe:SetShown((carried and guided) or itemActions)
-	F.GuideMe:SetEnabled(not items or next(selected) ~= nil)
-	if items then
-		F.psItems = selected
-		F.GuideMe.psTip, F.GuideMe.psTipLines = nil, nil
-	else
-		F.GuideMe.psTip = L["Hand in your finished quests"]
-		F.GuideMe.psTipLines = { L["Guide me opens a travel order for all finished quests in your log, including those kept for a later guide."] }
+	F.GuideMe:SetShown(guided)
+	F.SelectAll:SetShown(bulk)
+	F.AbandonPicked:SetShown(bulk)
+	if bulk then
+		syncPicked()
+		F.SelectAll:ClearAllPoints()
+		F.SelectAll:SetPoint("TOPLEFT", F, "TOPLEFT", PAD - 8, -under)
+		F.AbandonPicked:ClearAllPoints()
+		F.AbandonPicked:SetPoint("TOPRIGHT", F, "TOPRIGHT", -PAD, -under)
 	end
 	if switch then
-		W.SetButtonText(F.Switch, items and L["Quest log"] or carried and L["Make room in your quest log"]
-			or L["Finished quests you're still carrying (%d)"]:format(#finished))
 		F.Switch:ClearAllPoints()
-		F.Switch:SetPoint("TOPLEFT", F, "TOPLEFT", PAD - 8, -under)
+		F.Switch:SetPoint("TOPLEFT", F, "TOPLEFT", PAD, -(bulk and (under + BUTTON_H + ROW_GAP) or under))
 	end
 	F.Switch:SetShown(switch)
 	F.Bag:ClearAllPoints()
-	F.Bag:SetPoint("TOPLEFT", F, "TOPLEFT", PAD - 8, -(under + (switch and BUTTON_H + ROW_GAP or 0)))
+	F.Bag:SetPoint("TOPLEFT", F, "TOPLEFT", PAD, -(under + footerRows * (BUTTON_H + ROW_GAP)))
 	F.Bag:SetShown(not items)
 	F:SetHeight(under + foot + PAD - 6)
 end
 
 -- mode: nil (make room in the quest log), "carried" (all ready), "elsewhere"
--- (the off-route finished subset), or the guide's end's
--- "later" and "offroute" (guideId: the guide that ended; nil: the active tab's).
+-- (the off-route finished subset), the guide's end's "end", or "offroute"
+-- (its "Not part of your route" alone: the cleanup nudge on a step);
+-- guideId: the guide that ended, nil: the active tab's.
 function UI.ShowQuestRoom(mode, guideId)
 	if not F then build() end
+	picked = {}
 	if mode == "items" and (F.psMode ~= "items" or not F:IsShown()) then
 		F.psReturnMode, F.psReturnGuide = nil, nil
 		if F:IsShown() then F.psReturnMode, F.psReturnGuide = F.psMode, F.psGuide end
@@ -473,19 +689,28 @@ function UI.ShowQuestRoom(mode, guideId)
 	UI.LayoutQuestRoom()
 end
 
--- Guide me on the "carried" list, and the guide window's menu: the hand-in
--- guide for every finished quest in the log (Lookup planner kind
--- "carried", id "log"). -> its guide id, or nil with the reason in chat.
-function UI.GuideCarried()
-	return ns.Handins.Start()
+-- The hand-in guide for one quest, or for all finished quests from the
+-- "Guide me to all" footer button and the guide window's menu.
+-- -> its guide id, or nil with the reason in chat.
+function UI.GuideCarried(quest)
+	return ns.Handins.Start(quest)
 end
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
-ns.RegisterEvent("QUEST_LOG_UPDATE", function() UI.LayoutQuestRoom() end)
+ns.On("QUEST_LOG_REFRESH", function() UI.LayoutQuestRoom() end)
+
 local function refreshQuests()
 	if F and F:IsShown() and F.psMode ~= "items" then UI.LayoutQuestRoom() end
 end
-ns.On("TABS_CHANGED", refreshQuests)
+local refreshTabsQueued = false
+ns.On("TABS_CHANGED", function()
+	if refreshTabsQueued or not (F and F:IsShown() and F.psMode ~= "items") then return end
+	refreshTabsQueued = true
+	ns.After(0, function()
+		refreshTabsQueued = false
+		refreshQuests()
+	end)
+end)
 ns.On("SETTING_CHANGED", function(path)
 	if path == "behavior.protectOpenGuideQuests" or path == "behavior" or path == "" then refreshQuests() end
 end)

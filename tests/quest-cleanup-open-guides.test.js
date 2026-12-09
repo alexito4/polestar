@@ -93,7 +93,8 @@ local protected = shown()
 P.UI.ShowQuestRoom()
 emit({ cleanup = cleanup, carried = carried, calls = calls, protected = protected, restored = shown() })
 `);
-	assert.deepEqual(Object.keys(result.cleanup), ['7001', '7002', '7003']);
+	// Upstream protects work ahead in other open tabs even with fork protection off.
+	assert.deepEqual(Object.keys(result.cleanup), ['7002', '7003']);
 	assert.equal(result.carried['7003'].abandon, true);
 	assert.deepEqual(result.calls, [7003]);
 	assert.deepEqual(result.protected['7003'], { reason: 'In your open guide · Side guide', abandon: false });

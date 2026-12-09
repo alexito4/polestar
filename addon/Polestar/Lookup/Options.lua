@@ -11,5 +11,6 @@ ns.RegisterDefaults("lookup", {
 	farming = true,
 	tooltip = true,
 	altClick = true,
+	ctrlAltClick = false,
 	mounts = true,
 })
