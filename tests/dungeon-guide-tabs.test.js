@@ -83,6 +83,7 @@ local g = E.GetGuide()
 assert(g.steps[#g.steps].goals[1].run == key)
 assert(E.OpenTab("test/main", true))
 local protected = R.DungeonGuideForQuest(7001).id
+stub.advance(0.1)
 local during = shown()
 E.CloseTab(2)
 stub.advance(0.6)
