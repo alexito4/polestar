@@ -1,12 +1,12 @@
 # Polestar fork customizations
 
-The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). It includes upstream [`b2c24d5574e571568a0faa07aa25f00d90629730`](https://github.com/fitzforge/polestar/commit/b2c24d5574e571568a0faa07aa25f00d90629730) on `next`, which reports version 0.4.5.
+The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). It includes upstream [`b034219781c17ed265aca0d2a73171450a1d8124`](https://github.com/fitzforge/polestar/commit/b034219781c17ed265aca0d2a73171450a1d8124) on `next`, which reports version 0.4.5.
 
 | Customization | Fork changes | Upstream relationship |
 |---|---|---|
-| Guide rows on the world map | `14dc553f3` | [PR #5206](https://github.com/fitzforge/polestar/pull/5206) |
-| More guide tabs with overflow | `ef0e5b9b7`, `199174575`, `28eb7ad30`, `944f4787c` | [PR #5433](https://github.com/fitzforge/polestar/pull/5433) |
-| Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
+| Guide rows on the world map | `14dc553f3` | Open [PR #5206](https://github.com/fitzforge/polestar/pull/5206) |
+| More guide tabs with overflow | `ef0e5b9b7`, `199174575`, `28eb7ad30`, `944f4787c` | Draft [PR #5433](https://github.com/fitzforge/polestar/pull/5433) |
+| Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | Open [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
 | Hand in quests in this zone | `751de7a47` | [PR #4313](https://github.com/fitzforge/polestar/pull/4313) was closed in favor of stock nearest-first hand-ins. The fork retains the zone filter. |
 | Review and guide quests from bag items | `002d70907`, `4152175bd`, `739b939b2` | Uses the stock Lookup and hand-in planners. No upstream PR yet. |
 | While you're here across open guides | `c1f862652`, `6062e9a48` | [PR #5129](https://github.com/fitzforge/polestar/pull/5129) merged and covers item drops from the live steps of open tabs. The fork's Full mode checks eligible work beyond those steps. Related to [#2783](https://github.com/fitzforge/polestar/issues/2783) and [#4701](https://github.com/fitzforge/polestar/issues/4701). |
@@ -39,9 +39,9 @@ The pending features currently have action shortcuts in Customizations. Customiz
 
 Latest verified install: `7c0cc8ab1f97352a88e3497d099168d4d176bc42` (0.4.5), on December 9, 2026. Windows readback matched all 2,085 product files, 27 TOCs, and 219 SavedVariables files. The [install and rollback receipt](<C:/Users/Usuario/Documents/WowForEverBrain/tools/backups/polestar-045-7c0cc8ab1/install-AiyjgW/receipt.json>) records the previous `dd9519a18` product backup and the rollback command. The new files retain their access rules, and 118 paths formerly owned by Administrators are now owned by `Usuario`. The backup retains the original owners and access rules. WoW stayed running during the swap and needs a full relaunch to load the new addons and scripts.
 
-Farming Lookup candidate: `751e239e04a82ed8654afc4cca97309d20f92e3f`. The combined build passed its focused tests and a Lua smoke test with the official data packs. Deployment is pending because the Windows T3 link was unreachable and the recorded SSH route timed out. The deployment request never ran on the PC. After installing and verifying this revision, fully relaunch WoW to load the new Lua file referenced by Lookup's XML manifest.
+Pending install: `1fc90ef483d8a366ecb2f6e09e3f948840efe566` (0.4.5). The Windows T3 link was unreachable and the enrolled SSH route timed out on December 10, 2026. The staged package contains 2,085 files and 27 TOCs. Its sorted per-file checksum list hashes to `08c342e4ccf2d46100eebf56c86d3be292d46575ec89f329c619718a1dfbd5d2`. Compared with the installed build, the update replaces 16 existing Lua files. After verified installation, `/reload` is enough if the game has already relaunched with 0.4.5.
 
-Combined candidate: `3d67f66d9c46799a35d98993f950a5d99ca3bdcd` includes Dungeon Guide and Farming Lookup. The Dungeon Guide smoke test covered quest protection, the in-instance tracker, and same-tab hand-ins with the official data packs. Two Stratholme pickup tests failed identically on the previous build with those packs. The Windows T3 link remained unreachable and the recorded SSH route timed out. Install this combined candidate when the PC is reachable, then fully relaunch WoW so it loads Farming Lookup's new Lua file.
+The candidate passed 550 focused Forge tests from source and 67 Node tests against the staged package, with one Node test skipped because built reference data was unavailable. All packaged Lua files passed Lua 5.1 syntax checks. Simulated logins in English and both Spanish locales loaded official Codex and QuestDB, Farming Lookup, Free mode, and Options.
 
 The installed build overlays the synced source changes on the verified official 0.4.5 release, including that release's Codex and QuestDB. The SHA-256 of its sorted per-file checksum list is `15a24c9c5caf58a27b04a7279756a72113395460aa342fca83265f55a78bd883`. All 421 focused Forge addon tests and 115 Node tests passed against the staged package, along with Lua syntax checks and the English and Spanish settings smoke tests.
 
