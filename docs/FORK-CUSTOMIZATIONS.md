@@ -4,9 +4,9 @@ The combined Windows playtest branch is [windows-playtest-all-open-guides](https
 
 | Customization | Fork changes | Upstream relationship |
 |---|---|---|
-| Guide rows on the world map | `14dc553f3` | Open [PR #5206](https://github.com/fitzforge/polestar/pull/5206) |
-| More guide tabs with overflow | `ef0e5b9b7`, `199174575`, `28eb7ad30`, `944f4787c` | Draft [PR #5433](https://github.com/fitzforge/polestar/pull/5433) |
-| Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | Open [PR #5431](https://github.com/fitzforge/polestar/pull/5431) |
+| Guide rows on the world map | `14dc553f3` | Open [PR #5206](https://github.com/fitzforge/polestar/pull/5206), synced to `next` at [`bb57584135`](https://github.com/alexito4/polestar/commit/bb57584135524d97f44e35f0ac37e22b26782ffa) |
+| More guide tabs with overflow | `ef0e5b9b7`, `199174575`, `28eb7ad30`, `944f4787c` | Draft [PR #5433](https://github.com/fitzforge/polestar/pull/5433), synced to `next` at [`34746daf9f`](https://github.com/alexito4/polestar/commit/34746daf9f8b451b00d5ca078d475c2253338005) |
+| Observed quest drops, chart, and completion summary | Starts at `a98c2e909`, with the tooltip and summary follow-ups through `5b7249794` | Open [PR #5431](https://github.com/fitzforge/polestar/pull/5431), synced to `next` at [`5a6394dbf5`](https://github.com/alexito4/polestar/commit/5a6394dbf5cf2af602728b5291d6430010b05bac) |
 | Hand in quests in this zone | `751de7a47` | [PR #4313](https://github.com/fitzforge/polestar/pull/4313) was closed in favor of stock nearest-first hand-ins. The fork retains the zone filter. |
 | Review and guide quests from bag items | `002d70907`, `4152175bd`, `739b939b2` | Uses the stock Lookup and hand-in planners. No upstream PR yet. |
 | While you're here across open guides | `c1f862652`, `6062e9a48` | [PR #5129](https://github.com/fitzforge/polestar/pull/5129) merged and covers item drops from the live steps of open tabs. The fork's Full mode checks eligible work beyond those steps. Related to [#2783](https://github.com/fitzforge/polestar/issues/2783) and [#4701](https://github.com/fitzforge/polestar/issues/4701). |
