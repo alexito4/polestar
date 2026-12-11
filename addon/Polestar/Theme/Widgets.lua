@@ -227,14 +227,7 @@ do
 
 	-- W.RefreshShown for every control of a set (control -> true), the frames
 	-- above them looked at once.
-	function W.RefreshShownAll(set)
-		walked = walkMemo
-		local w = waitOn[staleRefresh]
-		for control in pairs(set) do
-			if not w[control] then defer(staleRefresh, control, refreshRow) end
-		end
-		walked = nil
-		for k in pairs(walkMemo) do walkMemo[k] = nil end
+	local function flushShown()
 		-- A frame found hidden that a refresh on the way showed: its rows now.
 		local n = 0
 		for frame in pairs(staleRefresh) do
@@ -245,6 +238,26 @@ do
 			shownNow[i] = nil
 			showStale(frame)
 		end
+	end
+	function W.RefreshShownAll(set)
+		walked = walkMemo
+		local w = waitOn[staleRefresh]
+		for control in pairs(set) do
+			if not w[control] then defer(staleRefresh, control, refreshRow) end
+		end
+		walked = nil
+		for k in pairs(walkMemo) do walkMemo[k] = nil end
+		flushShown()
+	end
+	-- Run fn(arg) with parent-visibility memoization shared across every list
+	-- refreshed during a section, full, or coalesced SETTING_CHANGED pass.
+	function W.RefreshShownBatch(fn, arg)
+		walked = walkMemo
+		local ok, err = pcall(fn, arg)
+		walked = nil
+		for k in pairs(walkMemo) do walkMemo[k] = nil end
+		flushShown()
+		if not ok then error(err, 0) end
 	end
 
 	local function fullPass()
@@ -851,10 +864,8 @@ function W.Button(parent, text, onClick, opts)
 			W.Uncolor(self.Label)
 			self.Label:SetTextColor(Theme.Color("onAccent"))
 			if icon then icon:SetVertexColor(Theme.Color("onAccent")) end
-			-- The house primary: one lit line inside its top edge (the house
-			-- skin itself, not skins on base "polestar" such as Lanterns whose
-			-- pill buttons would show a square line past their rounded caps, #5869).
-			if Theme.SkinId() == "polestar" and not self.psGhost then
+			-- The house primary: one lit line inside its top edge.
+			if Theme.SkinKey() == "polestar" and not self.psGhost then
 				if not hi then
 					hi = self:CreateTexture(nil, "ARTWORK", nil, 7)
 					hi:SetTexture(WHITE)
@@ -1108,23 +1119,28 @@ W.Capsule, W.Pill = capsule, capsule
 -- A small labelled capsule: level ranges, races, states. kind: "neutral" |
 -- "accent" | "success" | "warning" (the release stage) | "dungeon" (group
 -- content) | "experimental" (one of Polestar's experimental guides: its own
--- purple, the `experimental` token of every look).
+-- purple, the `experimental` token of every look). scale: its height,
+-- padding and text against the usual chip's (a tight row: 0.75).
 W.CHIP_H = 20
-function W.Chip(parent)
+function W.Chip(parent, scale)
 	local c = CreateFrame("Frame", nil, parent)
-	c:SetHeight(W.CHIP_H)
-	c.Bg = capsule(c, 40, W.CHIP_H)
+	c.psScale = scale or 1
+	local h = W.CHIP_H * c.psScale
+	c:SetHeight(h)
+	c.Bg = capsule(c, 40, h)
 	c.Bg:SetAllPoints(c)
 	c.Text = W.Text(c, "caption", "textDim")
+	if scale then Theme.SetFontScale(c.Text, scale) end
 	c.Text:SetPoint("CENTER", c, "CENTER", 0, 0)
 	return c
 end
 
 function W.SetChip(c, text, kind)
 	c.Text:SetText(text)
-	local w = floor(c.Text:GetStringWidth() + 18 + 0.5)
+	local k = c.psScale or 1
+	local w = floor(c.Text:GetStringWidth() + 18 * k + 0.5)
 	c:SetWidth(w)
-	c.Bg:SetSize(w, W.CHIP_H)
+	c.Bg:SetSize(w, W.CHIP_H * k)
 	if kind == "accent" then
 		local r, g, b = Theme.Accent()
 		c.Bg:SetColor(r, g, b, 0.16)
@@ -1258,28 +1274,89 @@ function W.RefreshAll()
 	end
 end
 
-ns.On("SETTING_CHANGED", function(path)
-	path = path or ""
-	if path == "" or not path:find(".", 1, true) then
-		-- A section (or everything) was reset: the rows that show now, the
-		-- rest as they show.
+do
+	local seen = {}
+	local batchPaths = {}
+	local batchDirty = false
+	local function markList(list)
+		if not list then return end
+		for i = 1, #list do
+			local c = list[i]
+			if not seen[c] then
+				seen[c] = true
+				W.RefreshShown(c)
+			end
+		end
+	end
+	local function refreshSectionBody(prefix)
 		for p, list in pairs(bound) do
-			if path == "" or p:sub(1, #path + 1) == path .. "." then refreshListShown(list) end
+			if not prefix or p:sub(1, #prefix) == prefix then markList(list) end
 		end
 		for p, list in pairs(dependents) do
-			if path == "" or p:sub(1, #path + 1) == path .. "." then refreshListShown(list) end
+			if not prefix or p:sub(1, #prefix) == prefix then markList(list) end
 		end
-		return
+		for c in pairs(seen) do seen[c] = nil end
 	end
-	-- A live change (a drag) settles with a plain one: the rows bound to it
-	-- and those it may grey out wait for that (the dragged slider paints
-	-- its own thumb and value as it moves).
-	if ns.SettingLive and ns.SettingLive() then return end
-	refreshList(bound[path])
-	refreshList(dependents[path])
-	-- Those greyed out by a rule: what shows now, the rest as it shows.
-	W.RefreshShownAll(conditional)
-end)
+	local function flushBatchBody()
+		local anySpecific = false
+		for path in pairs(batchPaths) do
+			batchPaths[path] = nil
+			if path == "" or not path:find(".", 1, true) then
+				local prefix = path ~= "" and (path .. ".") or nil
+				for p, list in pairs(bound) do
+					if not prefix or p:sub(1, #prefix) == prefix then markList(list) end
+				end
+				for p, list in pairs(dependents) do
+					if not prefix or p:sub(1, #prefix) == prefix then markList(list) end
+				end
+			else
+				anySpecific = true
+				markList(bound[path])
+				markList(dependents[path])
+			end
+		end
+		if anySpecific then
+			for c in pairs(conditional) do
+				if not seen[c] then
+					seen[c] = true
+					W.RefreshShown(c)
+				end
+			end
+		end
+		for c in pairs(seen) do seen[c] = nil end
+	end
+	if Theme.OnBatchEnd then
+		Theme.OnBatchEnd(function()
+			if not batchDirty then return end
+			batchDirty = false
+			W.RefreshShownBatch(flushBatchBody)
+		end)
+	end
+	ns.On("SETTING_CHANGED", function(path)
+		path = path or ""
+		if Theme.IsBatching and Theme.IsBatching() then
+			if path ~= "" and path:find(".", 1, true) and ns.SettingLive and ns.SettingLive() then return end
+			batchPaths[path] = true
+			batchDirty = true
+			return
+		end
+		if path == "" or not path:find(".", 1, true) then
+			-- A section (or everything) was reset: the rows that show now, the
+			-- rest as they show, sharing one parent-visibility walk with zero
+			-- per-call table or closure allocations.
+			W.RefreshShownBatch(refreshSectionBody, path ~= "" and (path .. ".") or nil)
+			return
+		end
+		-- A live change (a drag) settles with a plain one: the rows bound to it
+		-- and those it may grey out wait for that (the dragged slider paints
+		-- its own thumb and value as it moves).
+		if ns.SettingLive and ns.SettingLive() then return end
+		refreshList(bound[path])
+		refreshList(dependents[path])
+		-- Those greyed out by a rule: what shows now, the rest as it shows.
+		W.RefreshShownAll(conditional)
+	end)
+end
 
 -- Every row again after a full refresh (a live repaint's colours reach
 -- theirs through W.Color).
@@ -5038,6 +5115,12 @@ end
 -- grip in the bottom-right corner sizes the window (right-click: onReset);
 -- the shell lays itself out anew as it goes (W.ShellLayout), the caller
 -- when it ends (onResized).
+function W.ShellLiteStamp(f)
+	local stamp = f and rawget(f, "LiteStamp")
+	if not stamp then return end
+	stamp:SetShown((ns.LiteMode and ns.LiteMode() and not rawget(f, "psNavRail")) and true or false)
+end
+
 function W.Shell(name, opts)
 	opts = opts or {}
 	local RAIL = opts.rail and SHELL.rail or 0
@@ -5132,6 +5215,38 @@ function W.Shell(name, opts)
 	f.Tagline = W.Text(side, "small", "textDim")
 	f.Tagline:SetPoint("TOPLEFT", side, "TOPLEFT", textX, -(WORD_TOP + 30))
 	f.Tagline:SetText(opts.tagline or L["A community project"])
+	-- Angled "LITE MODE" stamp near the wordmark, shown only while Lite Mode is
+	-- active (100 % hidden in Full Mode, or while the sidebar is folded to icons).
+	-- Clicking opens Setup > General where the Full / Lite cards live.
+	local liteStamp = CreateFrame("Button", nil, side)
+	liteStamp:SetSize(74, 37)
+	liteStamp:SetFrameLevel(side:GetFrameLevel() + 5)
+	if railFrame then
+		liteStamp:SetPoint("LEFT", f.Wordmark, "TOPLEFT", 132, -13)
+	else
+		liteStamp:SetPoint("LEFT", f.Wordmark, "TOPLEFT", 88, -41)
+	end
+	liteStamp.Art = W.Tex(liteStamp, "ARTWORK", "lite-stamp", "accent")
+	liteStamp.Art:SetAllPoints(liteStamp)
+	liteStamp.Glow = W.Tex(liteStamp, "BACKGROUND", "glow")
+	liteStamp.Glow:SetPoint("TOPLEFT", liteStamp, "TOPLEFT", -10, 6)
+	liteStamp.Glow:SetPoint("BOTTOMRIGHT", liteStamp, "BOTTOMRIGHT", 10, -6)
+	W.Painter(liteStamp.Glow, function(t) local r, g, b = Theme.Accent(); t:SetVertexColor(r, g, b, 0.22) end)
+	liteStamp.Glow:Hide()
+	liteStamp:SetScript("OnEnter", function(self)
+		self.Glow:Show()
+		W.Tooltip(self, "ANCHOR_RIGHT", L["Lite Mode"], { L["Lite Mode is active. Click to switch to Full Mode."] })
+	end)
+	liteStamp:SetScript("OnLeave", function(self)
+		self.Glow:Hide()
+		W.HideTooltip(self)
+	end)
+	liteStamp:SetScript("OnClick", ns.Hook("click Shell LiteStamp", function()
+		if ns.UI and ns.UI.ShowOptions then ns.UI.ShowOptions("language") else ns.Fire("SHOW_OPTIONS", "language") end
+	end))
+	f.LiteStamp = liteStamp
+	W.ShellLiteStamp(f)
+	ns.On("MODE_CHANGED", function() W.ShellLiteStamp(f) end)
 	if opts.headerSearch then
 		-- The search is in the header (below); the navigation starts under
 		-- the band, a hairline over it.
