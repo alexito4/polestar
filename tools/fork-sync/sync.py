@@ -347,11 +347,15 @@ def resolve(data, diagnosis):
     if not pending:
         return 0
     deadline = time.monotonic() + 7200
-    watched = {name for owners in pending.values() for name in owners} or set(BRANCHES)
+    owners = {name for group in pending.values() for name in group}
+    watched = {name: heads[name] for name in (owners or BRANCHES)}
+    watched["next"] = data["upstream"]
+    if not owners:
+        watched["fork"] = data["fork"]
     while time.monotonic() < deadline:
         live = dict(line.split()[::-1] for line in git("ls-remote", "origin", *(f"refs/heads/{name}" for name in watched)).splitlines())
-        if any(live.get(f"refs/heads/{name}") != heads[name] for name in watched):
-            dispatch_verification(data["upstream"])
+        if any(live.get(f"refs/heads/{name}") != commit for name, commit in watched.items()):
+            dispatch_verification(live.get("refs/heads/next", ""))
             summary("A relevant head changed. A new integration run will verify the updated commit.")
             return 0
         time.sleep(20)
