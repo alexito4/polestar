@@ -996,7 +996,7 @@ end
 -- wherever it is used (the Codex's `endItem`, #5239: Talvash's Phial of
 -- Scrying and the scrying bowl that takes Find the Gems) has no place:
 -- { npc | object, name, item, anywhere = true }.
-function Plan.Ender(q)
+function Plan.Ender(q, zone)
 	local X, Lk = ns.Codex, ns.Lookup
 	local rec = X and X.Quest and Lk and Lk.QuestEnd and X.Quest(q)
 	local item = rec and rec.endItem
@@ -1004,13 +1004,15 @@ function Plan.Ender(q)
 		local ends = rec["end"] or {}
 		local object, npc = (ends.object or {})[1], (ends.npc or {})[1]
 		if object or npc then
+			if zone then return nil end
 			return { object = object, npc = not object and npc or nil, name = X.Name(object and "object" or "npc", object or npc), item = item, anywhere = true }
 		end
 	end
-	local e = rec and Lk.QuestEnd(rec["end"], ns.PlayerPoint(), nil, true)
+	local accepts = zone and function(s) return ns.Compat.GetZoneMap(s.map) == zone end
+	local e = rec and Lk.QuestEnd(rec["end"], ns.PlayerPoint(), nil, true, accepts)
 	if e and e.hostile then return nil end
 	local s = e and e.spawn
-	if not (s and s.map and s.x and s.y) then return rec and insideEnder(rec["end"]) or nil end
+	if not (s and s.map and s.x and s.y) then return not zone and rec and insideEnder(rec["end"]) or nil end
 	-- Guide goals use "e" for Era and no f for live coordinates; the Codex's
 	-- explicit "l" is the same live frame, but is not a valid guide-goal value.
 	return { npc = e.npc, object = e.object, name = e.name, map = s.map, x = s.x, y = s.y,
