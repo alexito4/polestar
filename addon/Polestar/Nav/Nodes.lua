@@ -141,6 +141,52 @@ end
 local value = {}
 for i = 1, #DIGITS do value[DIGITS:byte(i)] = i - 1 end
 
+local function coordinates(digits, i)
+	local a, b, c, d = digits:byte(i, i + 3)
+	return (value[a] * 60 + value[b]) / STEPS * 100, (value[c] * 60 + value[d]) / STEPS * 100
+end
+
+-- Mining and herbalism outputs that have actual recorded or game-data
+-- nodes, including ones whose skill is skipped in the leveling guides.
+-- Keep the source coordinates in their original frame.
+function Nodes.ItemSites()
+	local result = { [182] = {}, [186] = {} }
+	local kinds = kindList()
+	for map, data in pairs(ns.NodeData and ns.NodeData.maps or {}) do
+		local frame = data:sub(1, 1) == "e" and "e" or nil
+		for key, digits in data:gmatch(";(%d+):([^;]+)") do
+			local kind = kinds[tonumber(key)]
+			local items = kind and result[kind.line]
+			if items and #digits >= 4 then
+				local x, y = coordinates(digits, 1)
+				local site = { map = map, f = frame, x = x, y = y, kind = tonumber(key), digits = digits, rank = kind.skill }
+				for _, id in ipairs(kind.items) do
+					if not items[id] then items[id] = {} end
+					items[id][#items[id] + 1] = site
+				end
+			end
+		end
+	end
+	return result
+end
+
+function Nodes.SitePoint(site)
+	local C = ns.Compat
+	local pc, px, py = C.GetPlayerWorldPosition()
+	local x, y = site.x, site.y
+	local mc, mx, my = C.MapToWorld(site.map, x, y, site.f)
+	if not mc then return nil end
+	if mc ~= pc then return x, y end
+	local best = (mx - px)^2 + (my - py)^2
+	for i = 5, #site.digits - 3, 4 do
+		local qx, qy = coordinates(site.digits, i)
+		local _, wx, wy = C.MapToWorld(site.map, qx, qy, site.f)
+		local d = wx and (wx - px)^2 + (wy - py)^2
+		if d and d < best then x, y, best = qx, qy, d end
+	end
+	return x, y
+end
+
 -- The kind indexes a marker want (Engine's Own.nodeWant: { line, kinds?, items?, beasts? }) shows: its named kinds,
 -- else the kinds whose node gives an item it gathers, else (Fishing) every pool; each with its variants (a kind whose
 -- base it is). Skinning's beasts: every creature id of each beast's name, as negative keys.
@@ -195,9 +241,7 @@ local selected = {} -- key -> true, the keys shown
 local function decodeInto(s, C, map, frame, digits)
 	local c0, x0, y0, m0 = s.c, s.x, s.y, s.m
 	for i = 1, #digits - 3, 4 do
-		local a, b, c2, d = digits:byte(i, i + 3)
-		local x = (value[a] * 60 + value[b]) / STEPS * 100
-		local y = (value[c2] * 60 + value[d]) / STEPS * 100
+		local x, y = coordinates(digits, i)
 		local c, wx, wy = C.MapToWorld(map, x, y, frame)
 		if c then
 			local n = s.n + 1
@@ -307,6 +351,8 @@ local function refresh()
 				for _, w in ipairs(t.wants or {}) do Nodes.KindsOf(w, want) end
 			end
 		end
+		local farm = Nav.Farming()
+		if farm and farm.entry then Nodes.KindsOf(farm.entry.nodes, want) end
 	end
 	local same, waiting = true, false
 	for k in pairs(want) do
@@ -971,6 +1017,7 @@ end
 
 ns.On("TABS_CHANGED", tabsChanged)
 ns.On("MATERIALS_CHANGED", again)
+ns.On("NAV_FARM", again)
 -- The player's standing in an area alone ("state": inside or out, mined out) changes no kind shown.
 ns.On("AREA_CHANGED", function(what) if what ~= "state" then again() end end)
 ns.On("STEP_CHANGED", again)

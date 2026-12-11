@@ -7,7 +7,7 @@ use forge_addontest::codex::{sample_codex, write_codex_pack, CodexOpts};
 use forge_addontest::{emitted, is_match, text, truthy, Addon, RunAddon};
 use serde_json::{json, Value};
 
-const FILES: [&str; 3] = ["Core/Core.xml", "Theme/Theme.xml", "UI/UI.xml"];
+const FILES: [&str; 4] = ["Core/Core.xml", "Theme/Theme.xml", "Lookup/Farming.lua", "UI/UI.xml"];
 
 const HELPERS: &str = r#"
 local function shownRows(parent)
