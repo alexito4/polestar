@@ -198,7 +198,7 @@ jobs:
 
   package:
     needs: release-source
-    if: needs.release-source.outputs.release != ''
+    if: ${{ !cancelled() && needs.release-source.result == 'success' && needs.release-source.outputs.release != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
