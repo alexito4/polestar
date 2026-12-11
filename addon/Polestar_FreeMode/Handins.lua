@@ -1,22 +1,28 @@
--- The quest room's hand-in guides (carried/log and carried/quest:<quest id> and carried/<map>).
+-- Hand-in guides for all ready quests, a single quest, or a zone.
 -- Rebuilt in their existing tabs on quest changes, without selecting them.
 local ns = Polestar
 local L, Lookup = ns.L, ns.Lookup
 local Handins = ns.Handins
 
-local KIND, ID = "carried", "log"
+local KIND, ID, ZONE = "carried", "log", "zonehandins"
 local plans, pending = {}, false
 
 local function signature(ids) return table.concat(ids, ",") end
 
-local function plannerId(guideId)
+local function scope(guideId)
 	local kind, id = Lookup.ParseGuideId(guideId)
+	if kind == ZONE then return nil, id end
 	if kind == KIND then return id end
 end
 
-local function openGuides()
+local function open(guideId)
 	local E = ns.Engine
-	return E and E.TabIds and E.TabIds() or {}
+	if not (E and E.GetTabs) then return false end
+	for _, tab in ipairs(E.GetTabs()) do
+		local id, zone = scope(tab.guideId)
+		if tab.guideId == guideId or (not guideId and (id or zone)) then return true end
+	end
+	return false
 end
 
 local function note(title, text)
@@ -82,7 +88,7 @@ local function collect(ids, quest, zone)
 				-- (carried/<quest id>) still show the entrance when asked directly.
 				p.inside[#p.inside + 1] = { quest = q, at = at }
 			else
-				local key = table.concat({ at.npc and "npc" or "object", at.npc or at.object, at.map, at.x, at.y, at.f or "l" }, ":")
+				local key = ns.RoutePlan.RecipientKey(at)
 				local stop = byKey[key]
 				if not stop then
 					stop = { key = key, at = at, inP = at, outP = at, deps = {}, quests = {} }
@@ -169,85 +175,84 @@ local function render(p, quest, zone)
 		local warning = L["Travel estimates are incomplete. The order uses the estimates available and approximate distances."]
 		steps[1].note = steps[1].note and (steps[1].note .. " " .. warning) or warning
 	end
-	return { title = p.title, steps = steps, zone = zone, zoneName = zone and ns.Compat.MapName(zone), followsLog = true }
-end
-
-local function routeId(quest, zone)
-	return zone or (quest and "quest:" .. quest) or ID
+	return { title = p.title, steps = steps, followsLog = true, zone = zone, zoneName = zone and ns.Compat.MapName(zone) }
 end
 
 local function same(plan, ids)
 	return plan and not plan.cancelled and plan.signature == signature(ids) and plan.instance == currentInstance()
 end
 
-function Handins.BuildGuide(quest, zone, savedId)
+local function guideKey(quest, zone)
+	if zone then return Lookup.GuideId(ZONE, zone) end
+	return Lookup.GuideId(KIND, quest or ID)
+end
+
+function Handins.BuildGuide(quest, zone)
+	-- Lookup restores saved tabs during ADDON_LOADED, before the quest log
+	-- arrives. Keep that tab until login/quest events can fill it honestly.
 	if not ns.IsLoggedIn() then
 		local title = guideTitle(quest, zone)
-		return { title = title, zone = zone, zoneName = zone and ns.Compat.MapName(zone),
-			steps = { note(title, L["Waiting for your quest log."]) } }
+		return { title = title, steps = { note(title, L["Waiting for your quest log."]) }, zone = zone, zoneName = zone and ns.Compat.MapName(zone) }
 	end
-	local id, ids = savedId or routeId(quest, zone), Handins.Ready(quest)
-	local plan = plans[id]
-	if not same(plan, ids) then
-		plan = collect(ids, quest, zone)
-		plans[id] = plan
-	end
-	return render(plan, quest, zone)
+	local gid, ids = guideKey(quest, zone), Handins.Ready(quest)
+	if not same(plans[gid], ids) then plans[gid] = collect(ids, quest, zone) end
+	return render(plans[gid], quest, zone)
 end
 
-local function publish(id)
-	local def, reason = Lookup.BuildGuide(KIND, id)
+local function publish(gid)
+	local kind, id = Lookup.ParseGuideId(gid)
+	local def, reason = Lookup.BuildGuide(kind, id)
 	if not def then return nil, reason end
-	local ok, err = ns.RegisterGuide(def)
-	if ok then ns.Fire("PACKS_CHANGED") end
-	return ok, err
+	return ns.RegisterGuide(def)
 end
 
-local function refine(id)
-	local plan = plans[id]
+local function refine(gid)
+	local plan = plans[gid]
 	if not (plan and plan.refining and not plan.started) then return end
 	plan.started = true
-	local gid = Lookup.GuideId(KIND, id)
 	ns.HandinRoute.Refine(plan.stops, plan.from, function()
-		if plans[id] ~= plan or not openGuides()[gid] then return false end
+		if plans[gid] ~= plan or not open(gid) then return false end
 		-- Quest updates can change and revert before the refresh debounce.
 		-- Remember cancellation so that the next refresh restarts the job.
-		if not same(plan, Handins.Ready()) then plan.cancelled = true; return false end
+		if signature(Handins.Ready()) ~= plan.signature then plan.cancelled = true; return false end
 		return true
 	end, function(order, uncertain, partial)
 		plan.order, plan.uncertain, plan.refining, plan.partial = order or plan.order, uncertain, false, partial
-		publish(id)
+		if publish(gid) then ns.Fire("PACKS_CHANGED") end
 	end)
 end
 
 function Handins.Refresh(force)
-	if not ns.IsLoggedIn() then return end
-	for guideId in pairs(openGuides()) do
-		local id = plannerId(guideId)
-		if id then
-			local quest = Handins.Route(id)
-			local ids = Handins.Ready(quest)
-			local plan = plans[id]
-			if force or not same(plan, ids) then
-				plans[id] = nil
-				if publish(id) then refine(id) end
+	local E = ns.Engine
+	if not (ns.IsLoggedIn() and E and E.GetTabs) then return end
+	local changed, refreshed = false, {}
+	for _, tab in ipairs(E.GetTabs()) do
+		local gid = tab.guideId
+		local id, zone = scope(gid)
+		if id or zone then
+			local quest = type(id) == "number" and id or nil
+			if force or not same(plans[gid], Handins.Ready(quest)) then
+				plans[gid] = nil
+				if publish(gid) then
+					changed = true
+					refreshed[#refreshed + 1] = gid
+				end
 			end
 		end
+	end
+	if changed then
+		ns.Fire("PACKS_CHANGED")
+		for _, gid in ipairs(refreshed) do if open(gid) then refine(gid) end end
 	end
 end
 
 local function soon()
-	if pending or not ns.IsLoggedIn() then return end
-	for guideId in pairs(openGuides()) do
-		if plannerId(guideId) then
-			pending = true
-			ns.After(0.5, function()
-				pending = false
-				Handins.Refresh()
-			end)
-			return
-		end
-	end
+	if pending or not ns.IsLoggedIn() or not open() then return end
+	pending = true
+	ns.After(0.5, function()
+		pending = false
+		Handins.Refresh()
+	end)
 end
 
 function Handins.Start(quest, zone)
@@ -255,11 +260,12 @@ function Handins.Start(quest, zone)
 		ns.Print(Handins.NotReady(quest))
 		return nil, "nothing"
 	end
-	local id = routeId(quest, zone)
-	plans[id] = nil
-	local gid, reason = Lookup.Guide(KIND, id)
+	local key = guideKey(quest, zone)
+	plans[key] = nil
+	local kind, id = Lookup.ParseGuideId(key)
+	local gid, reason = Lookup.Guide(kind, id)
 	if gid then
-		refine(id)
+		refine(gid)
 		ns.Fire("SHOW_FRAME")
 	elseif reason == "tabs" then
 		ns.Print(L["Could not open a new tab."])
@@ -277,13 +283,11 @@ ns.RegisterEvent("QUEST_REMOVED", soon)
 ns.RegisterEvent("QUEST_ACCEPTED", soon)
 ns.RegisterEvent("QUEST_TURNED_IN", soon)
 ns.On("GUIDE_CHANGED", function()
-	local open = openGuides()
-	for id in pairs(plans) do if not open[Lookup.GuideId(KIND, id)] then plans[id] = nil end end
+	for gid in pairs(plans) do if not open(gid) then plans[gid] = nil end end
 	soon()
 end)
 ns.On("TAB_CLOSED", function(guideId)
-	local id = plannerId(guideId)
-	if id then plans[id] = nil end
+	plans[guideId] = nil
 end)
 ns.RegisterEvent("PLAYER_ENTERING_WORLD", function()
 	local here = currentInstance()

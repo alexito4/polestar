@@ -83,7 +83,6 @@ local g = E.GetGuide()
 assert(g.steps[#g.steps].goals[1].run == key)
 assert(E.OpenTab("test/main", true))
 local protected = R.DungeonGuideForQuest(7001).id
-stub.advance(0.1)
 local during = shown()
 E.CloseTab(2)
 stub.advance(0.6)
@@ -168,4 +167,29 @@ local handin = assert(UI.DungeonsSection.HandIn())
 emit({ prep = prep, handin = handin })
 `, { held: false });
 	assert.deepEqual(out, { prep: 'lookup/pickup/ashen-crypt', handin: 'lookup/handin/ashen-crypt' });
+});
+
+test('Quest Room excludes a protected dungeon quest from bulk cleanup', () => {
+	const out = run(`
+assert(E.OpenTab("test/main", true))
+assert(D.OpenDungeonGuide(key))
+assert(E.OpenTab("test/main", true))
+local offRoute = R.OffRoute
+R.OffRoute = function()
+	-- Exercise the row protection even if a section includes the quest.
+	return { { quest = 7001, title = "Trouble in the Vale" } }
+end
+UI.ShowQuestRoom("offroute")
+local row = PolestarQuestRoom.rows[1]
+local protected = { check = row.Check:IsShown(), abandon = row.Abandon:IsShown(), why = row.Why:GetText() }
+E.CloseTab(2)
+stub.advance(0.6)
+emit({ protected = protected, check = row.Check:IsShown(), abandon = row.Abandon:IsShown() })
+R.OffRoute = offRoute
+`);
+	assert.deepEqual(out, {
+		protected: { check: false, abandon: false, why: 'In your open guide · Ashen Crypt' },
+		check: true,
+		abandon: true,
+	});
 });
