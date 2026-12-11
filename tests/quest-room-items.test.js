@@ -143,6 +143,19 @@ emit({ initial = initiallyEnabled, shown = room:IsShown(), previous = E.GetTabs(
 	assert.equal(out.waypoint, 46);
 });
 
+test('a bag route can hand in a quest through an item before traveling', () => {
+	const out = run(`
+records[10].endItem = 101
+local gid = P.QuestBag.Start({ [101] = true, [103] = true })
+assert(gid)
+local first, second = E.GetGuide().steps[1], E.GetGuide().steps[2]
+emit({ use = first.goals[1].t, item = first.goals[1].item, anywhere = first.goals[1].anywhere,
+	turn = first.goals[2].t, quest = first.goals[2].quest, map = first.goals[2].map,
+	nextQuest = second.goals[1].quest })
+`);
+	assert.deepEqual(out, { use: 'use', item: 101, anywhere: true, turn: 'turnin', quest: 10, nextQuest: 30 });
+});
+
 test('a saved bag route rebuilds from the logged-in quest state', () => {
 	const out = run(`
 local g = E.GetGuide()

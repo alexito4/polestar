@@ -39,6 +39,11 @@ return {
 	probes = {
 		["lookup.enabled"] = itemTip,
 		["lookup.tooltip"] = itemTip,
+		-- The linen cloth item gains a named farming route to show in Lookup.
+		["lookup.farming"] = function()
+			local rows = Polestar.Farming.Sources(2589)
+			return rows and rows[1] and rows[1].label or false
+		end,
 		["lookup.altClick"] = function() return clickGuide(false) end,
 		["lookup.ctrlAltClick"] = function() return clickGuide(true) end,
 		-- Hovering the mounted player: the mount and where it comes from.

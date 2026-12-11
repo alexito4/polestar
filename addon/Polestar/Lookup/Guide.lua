@@ -896,29 +896,28 @@ local function questStep(q, from, isTarget, opts)
 				if source then mark(s, fromName) end
 				if s then break end
 			end
+			-- Sold, with nothing that drops or holds it placed: bought from the
+			-- nearest seller this character may deal with, as a hand guide's
+			-- `buy` (#5348: A Shifty Merchant's Fel Elemental Rod, sold by Vi'el
+			-- in Darkwhisper Gorge, left the arrow 12,000 yards away).
+			local seller = not anywhere and not s and vendorFor(o.id, here, direct)
 			if anywhere then
+				-- Any copy in the bags counts, including copies bought or traded.
 				goals[#goals + 1] = { t = "collect", item = o.id, itemName = name, quest = not handIn and q.id or nil,
 					oi = not handIn and oi or nil, count = count, title = q.title, note = L["Get this item from any source."] }
+			elseif seller then
+				goals[#goals + 1] = at({ t = "buy", item = o.id, itemName = name, npc = seller.id, npcName = seller.name,
+					quest = not handIn and q.id or nil, oi = not handIn and oi or nil, count = count, title = q.title }, seller.spawn)
 			else
-				-- Sold, with nothing that drops or holds it placed: bought from the
-				-- nearest seller this character may deal with, as a hand guide's
-				-- `buy` (#5348: A Shifty Merchant's Fel Elemental Rod, sold by Vi'el
-				-- in Darkwhisper Gorge, left the arrow 12,000 yards away).
-				local seller = not s and vendorFor(o.id, here, direct)
-				if seller then
-					goals[#goals + 1] = at({ t = "buy", item = o.id, itemName = name, npc = seller.id, npcName = seller.name,
-						quest = not handIn and q.id or nil, oi = not handIn and oi or nil, count = count, title = q.title }, seller.spawn)
-				else
-					if not s then
-						-- Nothing places a source: the objective's own place, where
-						-- players' recordings show it collected (A Dynamite Plan's
-						-- Rough Dynamite at Stormwind's auctioneers), and how it is had.
-						if o.map and o.x and o.y then s = o end
-						made[#made + 1] = madeLine(o.id, name)
-					end
-					goals[#goals + 1] = spawnSpots(at(itemFrom({ t = "collect", item = o.id, itemName = name,
-						quest = not handIn and q.id or nil, oi = not handIn and oi or nil, count = count, title = q.title, group = eliteGroup(dropper) or eliteMark(o) }, o.id), s), spawns)
-			end
+				if not s then
+					-- Nothing places a source: the objective's own place, where
+					-- players' recordings show it collected (A Dynamite Plan's
+					-- Rough Dynamite at Stormwind's auctioneers), and how it is had.
+					if o.map and o.x and o.y then s = o end
+					made[#made + 1] = madeLine(o.id, name)
+				end
+				goals[#goals + 1] = spawnSpots(at(itemFrom({ t = "collect", item = o.id, itemName = name,
+					quest = not handIn and q.id or nil, oi = not handIn and oi or nil, count = count, title = q.title, group = eliteGroup(dropper) or eliteMark(o) }, o.id), s), spawns)
 			end
 		elseif o.type == "talk" and o.id then
 			-- Speak to an NPC (Hidden Enemies: Neeru Fireblade): the engine counts it by the
@@ -1041,6 +1040,26 @@ local function rewardQuestFor(itemId, count, player, self)
 	return nil
 end
 
+local function reputationStep(faction, standing, points)
+	local f = Codex().Faction(faction)
+	local name = f and f.name or (L["Faction"] .. " " .. faction)
+	return { title = name, goals = {
+		{ t = "rep", faction = faction, factionName = name, standing = standing, points = points },
+	} }
+end
+
+local function pickupReputationStep(q)
+	local gate = q.acceptRep
+	local K = ns.Compat
+	if not gate or K.IsOnQuest(q.id) or K.IsQuestCompleted(q.id) then return nil end
+	local standing, value, barMin = K.GetFactionStanding(gate.faction)
+	if standing and (standing > gate.standing or
+		(standing == gate.standing and (not gate.points or (value - barMin) >= gate.points))) then
+		return nil
+	end
+	return reputationStep(gate.faction, gate.standing, gate.points)
+end
+
 -- Steps for a quest and its unfinished prerequisites; a quest started from an
 -- item gets that item first (startItemGoal), and an item objective only
 -- another quest's reward gives gets that quest's steps first
@@ -1070,6 +1089,10 @@ local function questSteps(questId, player, from, visiting, bag)
 		local step, err = questStep(q, from, q.id == questId, opts)
 		if not step then return nil, err end
 		local first = step.goals[1]
+		if first and first.t ~= "note" then
+			local rep = pickupReputationStep(q)
+			if rep then steps[#steps + 1] = rep end
+		end
 		local get = first and first.t == "accept" and first.item and startItemGoal(q, from)
 		if get then table.insert(step.goals, 1, get) end
 		steps[#steps + 1] = step
@@ -1406,13 +1429,7 @@ local function purchaseSteps(item, npcId, purchase)
 	local steps = {}
 	if type(item) ~= "table" then return steps end
 	local faction, standing = Lookup.PurchaseRep(item, npcId, purchase)
-	if faction then
-		local f = Codex().Faction(faction)
-		local name = f and f.name or (L["Faction"] .. " " .. faction)
-		steps[#steps + 1] = { title = name, goals = {
-			{ t = "rep", faction = faction, factionName = name, standing = standing },
-		} }
-	end
+	if faction then steps[#steps + 1] = reputationStep(faction, standing) end
 	if not purchase then return steps end
 	if item.reqSkill and item.reqSkillRank then
 		local name = Lookup.ProfessionName(item.reqSkill) or L["Profession"]
@@ -1702,11 +1719,8 @@ local function register(def)
 	return ns.RegisterGuide(def)
 end
 
--- Opens guideId in a tab. A generated guide already open is reloaded in its
--- own tab (the tab holds the guide table it was opened with). Six tabs open:
--- nil, "tabs" (a new tab could not be opened), as the guide menu
--- and the class heads-up do; the active tab, often the leveling guide, is
--- never replaced (#1328).
+-- Open a generated guide in a tab or reload its existing tab.
+-- If a new tab cannot be opened, return nil, "tabs" and keep the active tab (#1328).
 local function openTab(guideId, rebuilt)
 	local E = ns.Engine
 	if not (E and ns.IsLoggedIn()) then return nil, "login" end
@@ -1751,13 +1765,6 @@ function Lookup.Guide(kind, id, index)
 	if not def then return nil, err end
 	local ok, regErr = register(def)
 	if not ok then return nil, regErr end
-	if not planned and kind ~= "quest" then
-		local st = ns.CharState and ns.CharState()
-		if st then
-			if st.manual then st.manual[def.id] = nil end
-			if st.skipped then st.skipped[def.id] = nil end
-		end
-	end
 	return openTab(def.id, true)
 end
 
@@ -1776,14 +1783,49 @@ local function replanPickupsAtWorldEntry(pickups)
 	end
 end
 
+-- Older fork tabs used carried/<map>. Stock now uses carried/<quest>,
+-- so migrate only map IDs that do not also identify a known quest.
+local function migrateZoneTab(gid, codex)
+	local kind, id = Lookup.ParseGuideId(gid)
+	if kind == "carried" and type(id) == "number" and ns.Compat.GetZoneMap(id) == id
+		and codex and codex.Load() and not codex.Quest(id) then
+		return Lookup.GuideId("zonehandins", id)
+	end
+	return gid
+end
+
 ns.OnInit(function()
 	local s = ns.CharState()
-	local ids = {}
-	if type(s.tabs) == "table" then
-		for _, gid in pairs(s.tabs) do ids[#ids + 1] = gid end
-	end
-	ids[#ids + 1] = s.guide
 	local C = Codex()
+	local ids = {}
+	local function restoreId(gid)
+		local migrated = migrateZoneTab(gid, C)
+		if migrated ~= gid then
+			for _, perGuide in pairs({ pins = s.pins, absent = s.absentAt }) do
+				if type(perGuide) == "table" then
+					perGuide[migrated] = perGuide[migrated] or perGuide[gid]
+					perGuide[gid] = nil
+				end
+			end
+		end
+		return migrated
+	end
+	if type(s.tabs) == "table" then
+		for index, gid in pairs(s.tabs) do
+			s.tabs[index] = restoreId(gid)
+			ids[#ids + 1] = s.tabs[index]
+		end
+	end
+	s.guide = restoreId(s.guide)
+	ids[#ids + 1] = s.guide
+	if type(s.closedTabs) == "table" then
+		for _, tab in ipairs(s.closedTabs) do
+			if type(tab) == "table" then
+				tab.id = restoreId(tab.id)
+				if Lookup.ParseGuideId(tab.id) == "zonehandins" then ids[#ids + 1] = tab.id end
+			end
+		end
+	end
 	local pickups = {}
 	for _, gid in ipairs(ids) do
 		local kind, id = Lookup.ParseGuideId(gid)

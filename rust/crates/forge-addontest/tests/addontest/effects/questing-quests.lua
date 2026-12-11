@@ -89,6 +89,24 @@ return {
 	end,
 	settle = 0.3,
 	probes = {
+		-- A finished delivery names the open guide that protects it.
+		["behavior.protectOpenGuideQuests"] = {
+			prepare = function()
+				w.onQuest(3364, {})
+				stub.fire("QUEST_LOG_UPDATE")
+				Polestar.UI.ShowQuestRoom("carried")
+			end,
+			probe = function()
+				for _, row in ipairs(PolestarQuestRoom.rows) do
+					if row:IsShown() and row.psQuest == 3364 then return row.Why:GetText() end
+				end
+				error("the finished delivery is missing")
+			end,
+			cleanup = function()
+				PolestarQuestRoom:Hide()
+				w.abandon(3364)
+			end,
+		},
 		-- A Kobold Vermin's tooltip: Kobold Camp Cleanup's line.
 		["qol.questDB"] = function() return table.concat(sq.hoverUnit(6), " / ") end,
 		["qol.questTooltips"] = function() return table.concat(sq.hoverUnit(6), " / ") end,

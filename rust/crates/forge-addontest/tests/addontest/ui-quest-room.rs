@@ -198,7 +198,7 @@ measure()
 emit({ carried = carried, elsewhere = elsewhere, fits = fits, allFit = allFit, tip = tip or false,
 	hidden = not F.rows[1].GuideMe:IsShown() })"#,
 	);
-	assert_eq!(out["carried"], json!({ "id": "lookup/carried/quest:9005", "quests": [9005], "map": 1429, "closed": true }), "{out}");
+	assert_eq!(out["carried"], json!({ "id": "lookup/carried/9005", "quests": [9005], "map": 1429, "closed": true }), "{out}");
 	assert_eq!(out["elsewhere"], json!({ "arrow": false, "why": "Where it is turned in is not known" }), "{out}");
 	assert_eq!(out["fits"], true, "Guide me takes the right edge, Abandon sits left of it, and the text ends before both: {out}");
 	assert_eq!(out["allFit"], true, "the dungeon icon goes left of Guide me, Abandon left of that, and the text ends before all three: {out}");
