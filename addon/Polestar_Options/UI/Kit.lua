@@ -426,7 +426,7 @@ do
 		b.Icon:SetSize(16, 16)
 		if item.heading or item.group then return end
 		if sub then
-			b.Bar:Hide()
+			if rawget(b, "Bar") then b.Bar:Hide() end
 			b.Icon:Hide()
 			b.Label:ClearAllPoints()
 			b.Label:SetPoint("LEFT", b, "LEFT", SHELL.side + 28, 0)
@@ -440,12 +440,17 @@ do
 			b.Icon:SetSize(20, 20)
 			b.Icon:ClearAllPoints()
 			b.Icon:SetPoint("CENTER", b, "LEFT", (f.psSidebar or SHELL.sidebar) / 2, 0)
-			b.Count:Hide()
-			b.Dot:Hide()
-			b.Chevron:Hide()
-			b.Changed:ClearAllPoints()
-			b.Changed:SetPoint("CENTER", b.Icon, "TOPRIGHT", 2, 0)
-			b.Changed:SetShown(item.new == true)
+			-- The right edge's parts a row has made (W.NavPart) go; the
+			-- ring of new settings at the icon's corner.
+			if rawget(b, "Count") then b.Count:Hide() end
+			if rawget(b, "Dot") then b.Dot:Hide() end
+			if rawget(b, "Chevron") then b.Chevron:Hide() end
+			if item.new == true or rawget(b, "Changed") then
+				local m = W.NavPart(b, "Changed")
+				m:ClearAllPoints()
+				m:SetPoint("CENTER", b.Icon, "TOPRIGHT", 2, 0)
+				m:SetShown(item.new == true)
+			end
 		end
 	end
 
@@ -479,6 +484,7 @@ do
 		f.Wordmark:SetShown(not on)
 		f.Tagline:SetShown(not on)
 		f.Status:SetShown(not on)
+		if W.ShellLiteStamp then W.ShellLiteStamp(f) end
 		-- The emblem and its glow stay square: the glow gives up width to the
 		-- rail rather than spill past it or squash.
 		local glow = rawget(f.Emblem, "Glow")

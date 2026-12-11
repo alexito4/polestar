@@ -14,12 +14,13 @@
 --
 -- The index: every guide Guides.List() lists that is for this character
 -- (Guides.GuideMatches), its steps and goals filtered by `only` as the route
--- reads them; quest -> guide -> roles. Built a few guides per frame
--- (BUDGET ms) after login and again when guides register or packs change.
--- Each guide is read once a session (its quests and roles kept per guide
--- table: a guide's steps never change once it registered), a deferred guide
--- as its source writes it (Guides.ReadSteps: nothing prepared, nothing kept)
--- and not at all when its source has no quest key. Reading in and
+-- reads them; quest -> guide -> roles. Built a share of a frame at a time
+-- (BUDGET ms, Guides.Pace: a large source is compiled in a frame of its own
+-- and run in the next) after login and again when guides register or packs
+-- change. Each guide is read once a session (its quests and roles kept per
+-- guide table: a guide's steps never change once it registered), a deferred
+-- guide as its source writes it (Guides.ReadSteps: nothing prepared, nothing
+-- kept) and not at all when its source has no quest key. Reading in and
 -- preparing every guide's steps after each login and each pack load was a
 -- quarter of a second and 26 MB of garbage in the harness.
 --
@@ -44,7 +45,7 @@ local ADDON, ns = ...
 
 local L = ns.L
 local readable = ns.Compat.Readable
-local type, pairs, ipairs, select, format, max = type, pairs, ipairs, select, string.format, math.max
+local type, pairs, ipairs, select, format, max, min = type, pairs, ipairs, select, string.format, math.max, math.min
 
 local QG = {}
 ns.QuestGuides = QG
@@ -72,15 +73,13 @@ local scanned = setmetatable({}, { __mode = "k" })
 local scannedFor
 local NONE = {}
 
-local function now() return debugprofilestop and debugprofilestop() or 0 end
+-- A deferred guide's source without a `quest =` key (the compiler's way of
+-- writing it: tools/lib/dsl/emit.js) has no goal with a quest.
+local MARKS = { "quest =", "quest=" }
 
-local function scan(G, def, player)
+-- A guide's steps (Guides.ReadSteps) -> { [quest] = roles }.
+local function scan(G, steps, player)
 	local found = {}
-	-- A deferred guide's source without a `quest =` key (the compiler's way of
-	-- writing it: tools/lib/dsl/emit.js) has no goal with a quest.
-	local src = rawget(def, "steps") == nil and rawget(def, "stepsSrc")
-	if type(src) == "string" and not (string.find(src, "quest =", 1, true) or string.find(src, "quest=", 1, true)) then return found end
-	local steps = G.ReadSteps(def)
 	local function applies(only) return not G.Matches or G.Matches(only, player) end
 	for _, step in ipairs(type(steps) == "table" and steps or NONE) do
 		if applies(step.only) and type(step.goals) == "table" then
@@ -106,14 +105,16 @@ local function build()
 		scannedFor = who
 	end
 	local into, headers, ranks = {}, {}, {}
-	local start = now()
+	local pace = G.Pace(BUDGET)
 	for i, h in ipairs(G.List()) do
 		if not G.GuideMatches or G.GuideMatches(h, player) then
 			headers[h.id], ranks[h.id] = h, i
 			local def = G.Get(h.id)
 			local found = def and scanned[def]
 			if def and not found then
-				local ok, got = pcall(scan, G, def, player)
+				-- Read outside the pcall: the pace yields there (a yield can't
+				-- cross a pcall).
+				local ok, got = pcall(scan, G, G.ReadSteps(def, MARKS, pace), player)
 				if ok then
 					found = got
 					scanned[def] = got
@@ -129,10 +130,7 @@ local function build()
 				end
 				byGuide[h.id] = roles
 			end
-			if now() - start > BUDGET then
-				coroutine.yield()
-				start = now()
-			end
+			pace()
 		end
 	end
 	index, headerOf, rankOf = into, headers, ranks
@@ -259,16 +257,18 @@ QG.Shown = shown
 local enabled = false
 
 local function wanted()
-	return ns.Get("qol.questGuides") and not ns.Hidden() and true or false
+	return not (ns.LiteMode and ns.LiteMode()) and ns.Get("qol.questGuides") and not ns.Hidden() and true or false
 end
 
 local function markTexture(r, g, b)
 	return format("|T%s:12:12:0:0:64:64:0:64:0:64:%d:%d:%d|t", MARK_PATH, r * 255, g * 255, b * 255)
 end
 
--- "Polestar guides" and a line per guide: its name and levels, what it does
--- with the quest on the right. The open guides first, marked and in the
--- accent; the others muted, so the ones being played stand out.
+-- Keep the roles under the guide's name so they don't widen the tooltip.
+-- Open guides come first, marked and in the accent; the others are muted.
+-- Two lines a guide, so at most TIP_GUIDES of them and "+N more": a quest
+-- in many guides must not make the tooltip taller than the screen.
+local TIP_GUIDES = 4
 function QG.AddLines(tip, q)
 	if not (enabled and tip) then return false end
 	local list = QG.For(q)
@@ -279,14 +279,19 @@ function QG.AddLines(tip, q)
 	local mr, mg, mb = T.Color("textMuted")
 	tip:AddLine(" ")
 	tip:AddLine(L["Polestar guides"], ar, ag, ab)
-	for _, e in ipairs(shown(list)) do
-		local label = e.label
+	local rows = shown(list)
+	for i = 1, min(#rows, TIP_GUIDES) do
+		local e = rows[i]
+		local roles = "  " .. rolesText(e.roles)
 		if e.open then
-			tip:AddDoubleLine(markTexture(ar, ag, ab) .. " " .. label, rolesText(e.roles), ar, ag, ab, tr, tg, tb)
+			tip:AddLine(markTexture(ar, ag, ab) .. " " .. e.label, ar, ag, ab, true)
+			tip:AddLine(roles, tr, tg, tb, true)
 		else
-			tip:AddDoubleLine(label, rolesText(e.roles), mr, mg, mb, mr, mg, mb)
+			tip:AddLine(e.label, mr, mg, mb, true)
+			tip:AddLine(roles, mr, mg, mb, true)
 		end
 	end
+	if #rows > TIP_GUIDES then tip:AddLine(format(L["+%d more"], #rows - TIP_GUIDES), mr, mg, mb) end
 	return true
 end
 
@@ -535,41 +540,41 @@ end
 local SURFACES = {
 	{
 		ready = function() return type(QuestLogQuests_Update) == "function" and QuestScrollFrame ~= nil end,
-		install = function() hooksecurefunc("QuestLogQuests_Update", onLogUpdate) end,
+		install = function() hooksecurefunc("QuestLogQuests_Update", ns.Hook("hook QuestLogQuests_Update QuestGuides", onLogUpdate)) end,
 	},
 	{
 		ready = function() return type(QuestObjectiveTracker) == "table" and QuestObjectiveTracker.UpdateSingle ~= nil end,
-		install = function() hooksecurefunc(QuestObjectiveTracker, "UpdateSingle", onTrackerUpdate) end,
+		install = function() hooksecurefunc(QuestObjectiveTracker, "UpdateSingle", ns.Hook("hook UpdateSingle QuestGuides", onTrackerUpdate)) end,
 	},
 	{
 		ready = function()
 			return type(CampaignQuestObjectiveTracker) == "table" and CampaignQuestObjectiveTracker.UpdateSingle ~= nil
 		end,
-		install = function() hooksecurefunc(CampaignQuestObjectiveTracker, "UpdateSingle", onTrackerUpdate) end,
+		install = function() hooksecurefunc(CampaignQuestObjectiveTracker, "UpdateSingle", ns.Hook("hook UpdateSingle QuestGuides", onTrackerUpdate)) end,
 	},
 	{
 		ready = function() return type(QuestMapLogTitleButton_OnEnter) == "function" end,
-		install = function() hooksecurefunc("QuestMapLogTitleButton_OnEnter", onLogEnter) end,
+		install = function() hooksecurefunc("QuestMapLogTitleButton_OnEnter", ns.Hook("hook QuestMapLogTitleButton_OnEnter QuestGuides", onLogEnter)) end,
 	},
 	{
 		ready = function()
 			return type(GossipAvailableQuestButtonMixin) == "table" and type(GossipActiveQuestButtonMixin) == "table"
 		end,
 		install = function()
-			hooksecurefunc(GossipAvailableQuestButtonMixin, "Setup", onGossipSetup)
-			hooksecurefunc(GossipActiveQuestButtonMixin, "Setup", onGossipSetup)
+			hooksecurefunc(GossipAvailableQuestButtonMixin, "Setup", ns.Hook("hook Setup QuestGuides", onGossipSetup))
+			hooksecurefunc(GossipActiveQuestButtonMixin, "Setup", ns.Hook("hook Setup QuestGuides", onGossipSetup))
 		end,
 	},
 	{
 		ready = function() return QuestFrameGreetingPanel ~= nil and type(QuestFrameGreetingPanel_OnShow) == "function" end,
 		install = function()
 			QuestFrameGreetingPanel:HookScript("OnShow", onGreetingShow)
-			hooksecurefunc("QuestFrameGreetingPanel_OnShow", onGreetingShow)
+			hooksecurefunc("QuestFrameGreetingPanel_OnShow", ns.Hook("hook QuestFrameGreetingPanel_OnShow QuestGuides", onGreetingShow))
 		end,
 	},
 	{
 		ready = function() return type(QuestInfo_Display) == "function" end,
-		install = function() hooksecurefunc("QuestInfo_Display", onInfoDisplay) end,
+		install = function() hooksecurefunc("QuestInfo_Display", ns.Hook("hook QuestInfo_Display QuestGuides", onInfoDisplay)) end,
 	},
 }
 
@@ -630,8 +635,12 @@ ns.On("TABS_CHANGED", function() if enabled and index then redraw() end end)
 
 ns.OnInit(function()
 	enabled = wanted()
-	if ns.GamepadUI() then return end
+	if not enabled or ns.GamepadUI() then return end
 	if not installReady() then ns.RegisterEvent("ADDON_LOADED", onAddonLoaded) end
+end)
+ns.On("MODE_CHANGED", function(lite)
+	if not lite and not ns.GamepadUI() and not installReady() then ns.RegisterEvent("ADDON_LOADED", onAddonLoaded) end
+	sync()
 end)
 
 ns.OnLogin(function()
