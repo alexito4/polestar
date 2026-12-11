@@ -194,7 +194,8 @@ end
 
 ns.On("SETTING_CHANGED", function(path)
 	if path == "" or path == "lookup" or path == "lookup.enabled" or path == "lookup.farming" then
-		if not Farming.Enabled() then ns.Nav.StopFarm() end
+		local Nav = ns.Nav
+		if not Farming.Enabled() and Nav and Nav.StopFarm then Nav.StopFarm() end
 	end
 end)
 
