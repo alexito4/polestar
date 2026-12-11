@@ -1634,7 +1634,7 @@ local function plannedGuide(kind, id)
 	def.category = def.category or "Lookup"
 	def.author, def.version = "Polestar", 1
 	def.lookup = { kind = kind, id = id }
-	return placeGuide(def)
+	return def.zone and def or placeGuide(def)
 end
 
 function Lookup.BuildGuide(kind, id, ranked)
@@ -1759,14 +1759,49 @@ local function replanPickupsAtWorldEntry(pickups)
 	end
 end
 
+-- Older fork tabs used carried/<map>. Stock now uses carried/<quest>,
+-- so migrate only map IDs that do not also identify a known quest.
+local function migrateZoneTab(gid, codex)
+	local kind, id = Lookup.ParseGuideId(gid)
+	if kind == "carried" and type(id) == "number" and ns.Compat.GetZoneMap(id) == id
+		and codex and codex.Load() and not codex.Quest(id) then
+		return Lookup.GuideId("zonehandins", id)
+	end
+	return gid
+end
+
 ns.OnInit(function()
 	local s = ns.CharState()
-	local ids = {}
-	if type(s.tabs) == "table" then
-		for _, gid in pairs(s.tabs) do ids[#ids + 1] = gid end
-	end
-	ids[#ids + 1] = s.guide
 	local C = Codex()
+	local ids = {}
+	local function restoreId(gid)
+		local migrated = migrateZoneTab(gid, C)
+		if migrated ~= gid then
+			for _, perGuide in pairs({ pins = s.pins, absent = s.absentAt }) do
+				if type(perGuide) == "table" then
+					perGuide[migrated] = perGuide[migrated] or perGuide[gid]
+					perGuide[gid] = nil
+				end
+			end
+		end
+		return migrated
+	end
+	if type(s.tabs) == "table" then
+		for index, gid in pairs(s.tabs) do
+			s.tabs[index] = restoreId(gid)
+			ids[#ids + 1] = s.tabs[index]
+		end
+	end
+	s.guide = restoreId(s.guide)
+	ids[#ids + 1] = s.guide
+	if type(s.closedTabs) == "table" then
+		for _, tab in ipairs(s.closedTabs) do
+			if type(tab) == "table" then
+				tab.id = restoreId(tab.id)
+				if Lookup.ParseGuideId(tab.id) == "zonehandins" then ids[#ids + 1] = tab.id end
+			end
+		end
+	end
 	local pickups = {}
 	for _, gid in ipairs(ids) do
 		local kind, id = Lookup.ParseGuideId(gid)
