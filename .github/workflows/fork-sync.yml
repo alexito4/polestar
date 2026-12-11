@@ -111,6 +111,7 @@ jobs:
       passing: ${{ steps.publish.outputs.passing }}
       repair: ${{ steps.publish.outputs.repair }}
       baseline_needed: ${{ steps.publish.outputs.baseline_needed }}
+      retry: ${{ steps.publish.outputs.retry }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
@@ -165,6 +166,7 @@ jobs:
           DIAGNOSIS: ${{ needs.publish.outputs.repair }}
           BASELINE: ${{ needs.upstream-baseline.outputs.outcome }}
           BASELINE_NEEDED: ${{ needs.publish.outputs.baseline_needed }}
+          RETRY_UPSTREAM: ${{ needs.publish.outputs.retry }}
           T3_WEBHOOK_URL: ${{ secrets.T3_WEBHOOK_URL }}
           T3_SIGNING_KEY: ${{ secrets.T3_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}

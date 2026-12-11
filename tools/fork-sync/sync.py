@@ -247,11 +247,12 @@ def targeted(plan_data, workspace):
 
 def publish(data, checks, combined_result):
     fetch_fork()
-    if fork_head("next") != data["upstream"] or fork_head("fork") != data["fork"]:
-        raise ValueError("A pinned integration ref changed during tests. Start a new run.")
+    mirror = fork_head("next")
     stale = [name for name, item in data["branches"].items() if fork_head(name) != item["head"]]
-    if stale:
-        raise ValueError(f"Heads changed during tests: {', '.join(stale)}. Start a new run.")
+    if mirror != data["upstream"] or fork_head("fork") != data["fork"] or stale:
+        summary("A pinned branch changed during verification. A fresh run will test its new head.")
+        output("retry", mirror)
+        return
 
     refs = {}
     owners = []
@@ -292,7 +293,15 @@ def publish(data, checks, combined_result):
         output("repair", json.dumps({"heads": repair_heads, "owners": owners, "failures": failures}, separators=(",", ":")))
 
 
+def dispatch_verification(upstream):
+    github("-X", "POST", f"repos/{FORK}/actions/workflows/fork-sync.yml/dispatches",
+           "-f", "ref=fork", "-f", f"inputs[upstream_sha]={upstream}")
+
+
 def resolve(data, diagnosis):
+    if retry := os.environ.get("RETRY_UPSTREAM"):
+        dispatch_verification(retry)
+        return 0
     if not diagnosis:
         summary("No reproducible customization failure was established. See the failed jobs for details.")
         return 1
@@ -342,8 +351,7 @@ def resolve(data, diagnosis):
     while time.monotonic() < deadline:
         live = dict(line.split()[::-1] for line in git("ls-remote", "origin", *(f"refs/heads/{name}" for name in watched)).splitlines())
         if any(live.get(f"refs/heads/{name}") != heads[name] for name in watched):
-            github("-X", "POST", f"repos/{FORK}/actions/workflows/fork-sync.yml/dispatches",
-                   "-f", "ref=fork", "-f", f"inputs[upstream_sha]={data['upstream']}")
+            dispatch_verification(data["upstream"])
             summary("A relevant head changed. A new integration run will verify the updated commit.")
             return 0
         time.sleep(20)
