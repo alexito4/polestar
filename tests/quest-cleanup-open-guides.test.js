@@ -81,6 +81,8 @@ E.OpenTab("test/side", false)
 P.UI.ShowQuestRoom()
 P.Set("behavior.protectOpenGuideQuests", false)
 local cleanup = shown()
+local stock = {}
+for _, entry in ipairs(R.Unneeded()) do stock[tostring(entry.quest)] = true end
 P.UI.ShowQuestRoom("carried")
 local carried = shown()
 local calls = {}
@@ -91,11 +93,33 @@ end
 P.Set("behavior.protectOpenGuideQuests", true)
 local protected = shown()
 P.UI.ShowQuestRoom()
-emit({ cleanup = cleanup, carried = carried, calls = calls, protected = protected, restored = shown() })
+emit({ cleanup = cleanup, stock = stock, carried = carried, calls = calls, protected = protected, restored = shown() })
 `);
-	assert.deepEqual(Object.keys(result.cleanup), ['7001', '7002', '7003']);
+	// Stock cleanup already keeps work ahead in the open side guide.
+	assert.deepEqual(Object.keys(result.stock), ['7002', '7003']);
+	assert.deepEqual(Object.keys(result.cleanup), Object.keys(result.stock));
 	assert.equal(result.carried['7003'].abandon, true);
 	assert.deepEqual(result.calls, [7003]);
 	assert.deepEqual(result.protected['7003'], { reason: 'In your open guide · Side guide', abandon: false });
 	assert.deepEqual(Object.keys(result.restored), ['7002']);
+});
+
+test('bulk abandonment rechecks selected quests when an open guide changes', () => {
+	const result = run(`
+P.UI.ShowQuestRoom()
+local room = PolestarQuestRoom
+room.SelectAll:GetScript("OnClick")(room.SelectAll)
+local calls = {}
+P.Compat.AbandonQuest = function(q) calls[#calls + 1] = q; return true end
+-- Keep the old selection on screen to exercise the action's protection check.
+local layout = P.UI.LayoutQuestRoom
+P.UI.LayoutQuestRoom = function() end
+assert(E.OpenTab("test/side", false))
+stub.advance(0.5)
+P.UI.LayoutQuestRoom = layout
+room.AbandonPicked:GetScript("OnClick")(room.AbandonPicked)
+emit({ calls = calls, rows = shown() })
+`);
+	assert.deepEqual(result.calls, [7002]);
+	assert.deepEqual(Object.keys(result.rows), ['7002']);
 });
