@@ -8,6 +8,7 @@ local ADDON, ns = ...
 
 ns.RegisterDefaults("lookup", {
 	enabled = true,
+	farming = true,
 	tooltip = true,
 	altClick = true,
 	ctrlAltClick = false,
