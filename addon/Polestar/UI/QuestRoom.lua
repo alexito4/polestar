@@ -85,6 +85,9 @@ local function syncPicked()
 end
 
 local function abandonPicked()
+	for q in pairs(picked) do
+		if ns.RoutePlan.DungeonGuideForQuest(q) then picked[q] = nil end
+	end
 	local toDrop = {}
 	local protected = ns.RoutePlan.ProtectedQuestGuides()
 	for i = 1, #shownQuests do
@@ -283,6 +286,14 @@ local function row(i)
 		end
 		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
 	end, { ghost = true, danger = true, height = 24 })
+	local abandon = r.Abandon:GetScript("OnClick")
+	r.Abandon:SetScript("OnClick", function(self, ...)
+		if ns.RoutePlan.DungeonGuideForQuest(self.psQuest) then
+			UI.LayoutQuestRoom()
+			return
+		end
+		abandon(self, ...)
+	end)
 	r.Dungeon = W.IconButton(r, "icon-dungeon", 24, nil, function(self)
 		if self.psKey and ns.Dungeons and ns.Dungeons.Open then ns.Dungeons.Open(self.psKey) end
 	end, 16)
@@ -542,6 +553,13 @@ function UI.LayoutQuestRoom()
 			else
 				r.Check:Hide()
 			end
+			local dungeonOwner = ns.RoutePlan.DungeonGuideForQuest(u.quest)
+			if dungeonOwner and left > 0 then
+				shownQuests[#shownQuests] = nil
+				inList[u.quest] = nil
+				r.Check:Hide()
+				left = 0
+			end
 			r.Title:ClearAllPoints()
 			r.Title:SetPoint("TOPLEFT", r, "TOPLEFT", left, -2)
 			if sec.kind == "later" then
@@ -596,6 +614,14 @@ function UI.LayoutQuestRoom()
 			-- left, then Abandon. The XP left of them all; both lines fit to its left.
 			dungeonButton(r, u.quest)
 			r.GuideMe:SetShown(carried and known)
+			if dungeonOwner then
+				local why = L["In your open guide · %s"]:format(dungeonOwner.title or dungeonOwner.id)
+				local details = r.psTip or { r.Why:GetText() }
+				table.insert(details, 1, why)
+				r.Why:SetText(why)
+				r.psTip = details
+				r.Abandon:Hide()
+			end
 			local right, buttonW = nil, 0
 			for _, b in ipairs(carried and { r.GuideMe, r.Dungeon, r.Abandon } or { r.Abandon, r.Dungeon }) do
 				b:ClearAllPoints()
@@ -717,6 +743,21 @@ end
 function UI.GuideCarried(quest)
 	return ns.Handins.Start(quest)
 end
+
+local dungeonTabs = ""
+ns.On("TABS_CHANGED", function(tabs)
+	local ids = {}
+	local D, Lk = ns.Dungeons, ns.Lookup
+	if D and D.GuideEnabled and D.GuideEnabled() and Lk and Lk.ParseGuideId then
+		for _, tab in ipairs(tabs or {}) do
+			if Lk.ParseGuideId(tab.guideId) == "dungeonrun" then ids[#ids + 1] = tab.guideId end
+		end
+	end
+	local open = table.concat(ids, ",")
+	if open == dungeonTabs then return end
+	dungeonTabs = open
+	UI.LayoutQuestRoom()
+end)
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
 ns.On("QUEST_LOG_REFRESH", function() UI.LayoutQuestRoom() end)
