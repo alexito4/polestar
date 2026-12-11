@@ -1,0 +1,220 @@
+name: Polestar fork sync
+
+on:
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: polestar-fork-sync
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository == 'alexito4/polestar' && github.ref == 'refs/heads/fork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      combined: ${{ steps.plan.outputs.combined }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/fork-sync/sync.py plan
+
+  targeted:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    permissions:
+      contents: read
+    outputs:
+      statuses: ${{ steps.targeted.outputs.statuses }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: rust
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1
+      - name: Fetch candidate commits
+        env:
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+        run: |
+          prefix=$(jq -er .prefix <<< "$SYNC_PLAN")
+          git fetch --no-tags origin "refs/heads/$prefix/*:refs/remotes/candidates/*"
+          git worktree add --detach "$RUNNER_TEMP/targeted-code" HEAD
+      - name: Check each independent customization
+        id: targeted
+        env:
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/rust/target
+        run: python3 tools/fork-sync/sync.py targeted "$RUNNER_TEMP/targeted-code"
+
+  combined:
+    needs: plan
+    if: needs.plan.outputs.combined != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.suites.outcome }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ needs.plan.outputs.combined }}
+          persist-credentials: false
+      - uses: ./.github/actions/fork-addon-suites
+        id: suites
+        continue-on-error: true
+
+  publish:
+    needs: [plan, targeted, combined]
+    if: '!cancelled() && needs.plan.result == ''success'' && needs.targeted.result == ''success'''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      passing: ${{ steps.publish.outputs.passing }}
+      repair: ${{ steps.publish.outputs.repair }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+      - id: publish
+        env:
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          TARGETED: ${{ needs.targeted.outputs.statuses }}
+          COMBINED_RESULT: ${{ needs.combined.outputs.outcome }}
+        run: python3 tools/fork-sync/sync.py publish
+
+  upstream-baseline:
+    needs: [plan, publish]
+    if: '!cancelled() && needs.publish.outputs.repair != '''''
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.suites.outcome }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ fromJSON(needs.plan.outputs.plan).upstream }}
+          path: upstream-code
+          persist-credentials: false
+      - uses: ./.github/actions/fork-addon-suites
+        id: suites
+        continue-on-error: true
+        with:
+          directory: upstream-code
+
+  resolve:
+    needs: [plan, publish, upstream-baseline]
+    if: '!cancelled() && needs.plan.result == ''success'' && needs.publish.outputs.passing == '''''
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    permissions:
+      actions: write
+      contents: read
+    environment: polestar-fork-repair
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Repair or report
+        env:
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          DIAGNOSIS: ${{ needs.publish.outputs.repair }}
+          BASELINE: ${{ needs.upstream-baseline.outputs.outcome }}
+          T3_WEBHOOK_URL: ${{ secrets.T3_WEBHOOK_URL }}
+          T3_SIGNING_KEY: ${{ secrets.T3_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/fork-sync/sync.py resolve
+
+  package:
+    needs: [plan, publish]
+    if: '!cancelled() && needs.publish.outputs.passing != '''''
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.build.outputs.packages }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find a published addon release
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          PASSING_FORK: ${{ needs.publish.outputs.passing }}
+        run: python3 tools/fork-sync/package.py discover
+      - if: steps.discover.outputs.release != ''
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: stable
+      - if: steps.discover.outputs.release != ''
+        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1 unzip
+      - name: Build and verify the Windows ZIP
+        id: build
+        if: steps.discover.outputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          PASSING_FORK: ${{ needs.publish.outputs.passing }}
+          ADDON_RELEASE: ${{ steps.discover.outputs.release }}
+        run: python3 tools/fork-sync/package.py build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.build.outputs.packages != ''
+        with:
+          name: ${{ steps.build.outputs.packages }}
+          path: ${{ runner.temp }}/polestar-windows/
+          if-no-files-found: error
+          retention-days: 90
+
+  record-package:
+    needs: [publish, package]
+    if: '!cancelled() && needs.package.result == ''success'' && needs.package.outputs.packages != '''''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Record the published-release build
+        env:
+          PACKAGE: ${{ needs.package.outputs.packages }}
+          PASSING_FORK: ${{ needs.publish.outputs.passing }}
+        run: |
+          [[ "$PACKAGE" =~ ^polestar-windows-v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          git fetch --no-tags origin "$PASSING_FORK"
+          git push origin "$PASSING_FORK:refs/tags/$PACKAGE"

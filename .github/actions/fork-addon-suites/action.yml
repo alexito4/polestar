@@ -1,0 +1,33 @@
+name: Fork addon suites
+description: Run the Node and Forge addon suites from Polestar's on-demand checks
+inputs:
+  directory:
+    description: Source directory
+    default: .
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+      with:
+        node-version: 24
+    - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      with:
+        toolchain: stable
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        workspaces: ${{ inputs.directory }}/rust
+        shared-key: fork-addon-suites
+    - shell: bash
+      run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
+      env:
+        POLESTAR_TIMING_BUDGETS: warn
+        RUST_TEST_THREADS: '4'
+      run: |
+        cargo build --manifest-path rust/Cargo.toml --profile quick --locked -p forge
+        export FORGE="$PWD/rust/target/quick/forge"
+        node_status=0
+        node --test --test-concurrency=3 --test-reporter=spec "tests/**/*.test.js" || node_status=$?
+        cargo test --manifest-path rust/Cargo.toml --profile quick --locked -p forge-addontest -- --skip guides_memory
+        exit "$node_status"

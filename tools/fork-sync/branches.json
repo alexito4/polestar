@@ -1,0 +1,87 @@
+{
+  "guide-show-on-map-pr": {
+    "behavior": "Show a guide row or current step on the world map",
+    "pr": 5206,
+    "forge": [
+      "maps_reveal"
+    ]
+  },
+  "guide-tabs-overflow-pr": {
+    "behavior": "Keep additional tabs, overflow and saved tab progress",
+    "pr": 5433,
+    "node": [
+      "engine-area-background-tab",
+      "other-tab-card",
+      "tab-category-icons"
+    ],
+    "forge": [
+      "engine_tabs",
+      "engine_tab_restore",
+      "ui_look_guidewindow_tabstyles"
+    ]
+  },
+  "quest-drop-stats-pr": {
+    "behavior": "Show observed quest loot and eligible kills, including party play",
+    "pr": 5431,
+    "forge": [
+      "qol_target_list"
+    ]
+  },
+  "zone-handins": {
+    "behavior": "Route completed quest hand-ins within the selected zone",
+    "pr": 4313,
+    "forge": [
+      "handins"
+    ]
+  },
+  "quest-items-from-bags": {
+    "behavior": "Review bag quest items and start a nearby quest route",
+    "node": [
+      "quest-room-items"
+    ],
+    "forge": [
+      "ui_quest_room"
+    ]
+  },
+  "while-here-open-guides": {
+    "behavior": "Find eligible nearby work across open guides in Full mode",
+    "pr": 5129,
+    "node": [
+      "here-all-guides",
+      "other-tab-card"
+    ]
+  },
+  "quest-cleanup-open-guides": {
+    "behavior": "Protect quests from open guides when cleaning the quest log",
+    "node": [
+      "quest-cleanup-open-guides"
+    ],
+    "forge": [
+      "ui_quest_room"
+    ]
+  },
+  "farming-lookup-catalog": {
+    "behavior": "Find cloth, disenchant and gathering routes in Lookup",
+    "node": [
+      "lookup-farming"
+    ],
+    "forge": [
+      "ui_lookup"
+    ]
+  },
+  "dungeon-guide": {
+    "behavior": "Keep dungeon pickups and hand-ins in one guide tab",
+    "node": [
+      "dungeon-guide-tabs"
+    ],
+    "forge": [
+      "dungeons"
+    ]
+  },
+  "fork-customization-settings": {
+    "behavior": "Keep the Customizations settings page and its links to the existing saved settings",
+    "node": [
+      "ui-settings-reorg"
+    ]
+  }
+}
