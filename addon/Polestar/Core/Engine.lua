@@ -20308,9 +20308,15 @@ ns.On("TABS_CHANGED", function()
 		ns.After(0, Own.hereLater)
 	end
 end)
-for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP" }) do
+for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do
 	ns.RegisterEvent(event, Own.hereChanged)
 end
+-- An objective in another guide may become eligible before it has a While you're here row to track.
+ns.RegisterEvent("UNIT_QUEST_LOG_CHANGED", function(_, unit)
+	if unit == "player" and ns.Get("behavior.whileHere") and ns.Get("behavior.whileHereAllGuides") then
+		Own.hereChanged()
+	end
+end)
 -- The bags changed: an evaluation (and the candidates again) only when an
 -- item count or worn state something has read reads differently now
 -- (Compat.ItemsChanged), or once a guide reads the bags some way those do
