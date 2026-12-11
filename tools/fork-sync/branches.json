@@ -48,7 +48,8 @@
     "pr": 5129,
     "node": [
       "here-all-guides",
-      "other-tab-card"
+      "other-tab-card",
+      "kill-tick-fast-paths"
     ]
   },
   "quest-cleanup-open-guides": {
@@ -57,7 +58,8 @@
       "quest-cleanup-open-guides"
     ],
     "forge": [
-      "ui_quest_room"
+      "ui_quest_room",
+      "guide_end_quests"
     ]
   },
   "farming-lookup-catalog": {
@@ -66,7 +68,7 @@
       "lookup-farming"
     ],
     "forge": [
-      "ui_lookup"
+      "lookup::"
     ]
   },
   "dungeon-guide": {
