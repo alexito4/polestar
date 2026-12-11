@@ -2047,7 +2047,7 @@ end)
 -- set by hand: a scheme change paints them again.
 ns.On("NAV_FARM", function() LK.Render() end)
 for _, event in ipairs({ "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED" }) do
-	ns.RegisterEvent(event, function() if Farming.Enabled() and shell and shell:IsShown() then LK.Render() end end)
+	ns.RegisterEvent(event, function() if Farming and Farming.Enabled() and shell and shell:IsShown() then LK.Render() end end)
 end
 Theme.OnChanged(function() LK.Render() end)
 
