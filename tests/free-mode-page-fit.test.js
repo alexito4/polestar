@@ -52,6 +52,10 @@ test('Your quests at the narrowest window: no title runs under its progress, the
 	assert.equal(rows, TITLES.length, 'every route row drawn');
 	assert.deepEqual(over, [], 'a title under its progress');
 	assert.ok(all.some((s) => /\u00b7 Hale's Reach$/.test(s.text)), "the zone ends a why line: Hale's Reach");
+	const handins = all.find((s) => s.text === 'Hand in finished quests');
+	const bag = all.find((s) => s.text === 'Review quest items');
+	assert.ok(handins && bag && handins.y < bag.y, 'the bag review is below the hand-in tile');
+	assert.ok(all.filter((s) => TITLES.includes(s.text)).every((s) => bag.y < s.y), 'the bag review is above the route');
 });
 
 test('a why line never repeats the reason the row above shows', () => {

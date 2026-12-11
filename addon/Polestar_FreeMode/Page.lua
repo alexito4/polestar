@@ -12,7 +12,8 @@
 --            How it works is the About page's.
 --   quests   Your quests: whether Free mode is on (off: Activate beside it),
 --            which quest first, the hand-in card while quests are finished
---            (their count, the trip's time, Route: UI.GuideCarried), then
+--            (their count, the trip's time, Route: UI.GuideCarried), the
+--            bag review, then
 --            every quest numbered in Free mode's order (on: the plan the
 --            arrow follows, Free.Route; off: the plan it would make), the
 --            quest it leads to now marked, each row its title in its
@@ -54,6 +55,7 @@ local ROW_H = 50 -- a route row: its title and why on two lines
 local GROUP_H = 30 -- a hand-in NPC's line over its quests
 local OUT_H = 32 -- a left-out row
 local CARD_H = 60 -- the hand-in card: an action tile (Theme.Skin "tile")
+local BAG_H = 44 -- the bag review's single-line action tile
 local GUTTER = 28 -- the route number's room left of the text edge
 local PREVIEW_ROWS = 3 -- the quests the intro shows
 local QUIET = 0.55 -- a row's tick and flag at rest
@@ -366,6 +368,25 @@ function P.Build(parent, shell)
 	h.psTip = L["Hand in finished quests"]
 	h.psTipLines = { L["The shortest trip through the hand-ins of every finished quest in your log, in a guide of its own."] }
 	parts.Handin = h
+
+	local bag = CreateFrame("Button", nil, body)
+	bag:SetHeight(BAG_H)
+	Theme.Skin(bag, "tile")
+	W.Hover(bag)
+	bag.Icon = W.Tex(bag, "ARTWORK", "icon-collect", "accent")
+	bag.Icon:SetSize(18, 18)
+	bag.Icon:SetPoint("LEFT", bag, "LEFT", 16, 0)
+	bag.Chevron = W.Tex(bag, "ARTWORK", "chevron-right", "accent")
+	bag.Chevron:SetSize(12, 12)
+	bag.Chevron:SetPoint("RIGHT", bag, "RIGHT", -16, 0)
+	bag.Text = oneLine(W.Text(bag, "body", "text"))
+	bag.Text:SetPoint("LEFT", bag, "LEFT", 48, 0)
+	bag.Text:SetPoint("RIGHT", bag.Chevron, "LEFT", -8, 0)
+	bag.Text:SetJustifyH("LEFT")
+	bag.Text:SetText(L["Review quest items"])
+	bag.psPadLabel = L["Review quest items"]
+	bag:SetScript("OnClick", function() UI.ShowQuestRoom("items") end)
+	parts.QuestItems = bag
 
 	-- The route.
 	parts.RouteH = W.SectionHeader(body)
@@ -747,6 +768,9 @@ local function layQuests(on, route, quests, ready, y, width)
 	y = y + SEG_H + 20
 	y = layOrder(PAD, y, Free.Pick()) + 24
 	y = layHandin(PAD, y, width, ready)
+	parts.QuestItems:SetWidth(width)
+	at(parts.QuestItems, PAD, y)
+	y = y + BAG_H + 24
 	local H = parts.RouteH
 	H:SetWidth(width)
 	W.SetSection(H, L["Your quests"], #route > 0 and #route or nil)
