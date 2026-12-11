@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+    environment: polestar-fork-publish
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       combined: ${{ steps.plan.outputs.combined }}
@@ -39,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPAIR_UPSTREAM: ${{ inputs.upstream_sha }}
+          FORK_PUBLISH_SSH_KEY: ${{ secrets.FORK_PUBLISH_SSH_KEY }}
         run: python3 tools/fork-sync/sync.py plan
 
   targeted:
@@ -104,6 +106,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+    environment: polestar-fork-publish
     outputs:
       passing: ${{ steps.publish.outputs.passing }}
       repair: ${{ steps.publish.outputs.repair }}
@@ -118,6 +121,7 @@ jobs:
           SYNC_PLAN: ${{ needs.plan.outputs.plan }}
           TARGETED: ${{ needs.targeted.outputs.statuses }}
           COMBINED_RESULT: ${{ needs.combined.outputs.outcome }}
+          FORK_PUBLISH_SSH_KEY: ${{ secrets.FORK_PUBLISH_SSH_KEY }}
         run: python3 tools/fork-sync/sync.py publish
 
   upstream-baseline:

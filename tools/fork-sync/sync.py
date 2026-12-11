@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 import subprocess
 import time
@@ -67,13 +68,46 @@ def fetch_fork():
     git("fetch", "--no-tags", "origin", *(f"+refs/heads/{name}:refs/remotes/origin/{name}" for name in names))
 
 
+def push_to_fork(*refs):
+    result = command("git", "push", "--atomic", "origin", *refs, check=False,
+                     capture_output=True, text=True)
+    if result.stdout:
+        print(result.stdout, end="")
+    if result.stderr:
+        print(result.stderr, end="")
+    if result.returncode == 0:
+        return
+    # The built-in token has no Workflows permission. Keep the dedicated key
+    # out of checkout credentials and use it only for upstream workflow edits.
+    if "without `workflows` permission" not in result.stderr:
+        result.check_returncode()
+    private_key = os.environ.get("FORK_PUBLISH_SSH_KEY")
+    if not private_key:
+        raise ValueError("An upstream workflow changed. The fork publisher deploy key is missing.")
+    with urllib.request.urlopen("https://api.github.com/meta", timeout=20) as response:
+        hosts = [f"github.com {key}" for key in json.load(response)["ssh_keys"]]
+    if not hosts:
+        raise ValueError("GitHub published no SSH host keys")
+    with tempfile.TemporaryDirectory() as temp:
+        key_file = Path(temp, "identity")
+        fd = os.open(key_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(private_key.rstrip() + "\n")
+        known_hosts = Path(temp, "known_hosts")
+        known_hosts.write_text("\n".join(hosts) + "\n")
+        ssh = shlex.join(["ssh", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o",
+                          "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={known_hosts}", "-i", str(key_file)])
+        command("git", "push", "--atomic", f"ssh://git@github.com/{FORK}.git", *refs,
+                env={**os.environ, "GIT_SSH_COMMAND": ssh})
+
+
 def push_branches(refs):
     if not refs:
         return
     for branch, (old, new) in refs.items():
         if not ancestor(old, new):
             raise ValueError(f"Refusing a non-fast-forward update of {branch}")
-    git("push", "--atomic", "origin",
+    push_to_fork(
         *(f"--force-with-lease=refs/heads/{name}:{old}" for name, (old, _) in refs.items()),
         *(f"{new}:refs/heads/{name}" for name, (_, new) in refs.items()))
 
@@ -154,7 +188,7 @@ def plan():
     if "sha" in combined:
         candidates["combined"] = combined["sha"]
     if candidates:
-        git("push", "--atomic", "origin", *(f"{commit}:refs/heads/{prefix}/{name}" for name, commit in candidates.items()))
+        push_to_fork(*(f"{commit}:refs/heads/{prefix}/{name}" for name, commit in candidates.items()))
 
     for name, branch in BRANCHES.items():
         if pr := branch.get("pr"):
