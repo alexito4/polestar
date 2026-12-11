@@ -1154,11 +1154,11 @@ do
 	add({ page = page, section = L["Quest log"], controls = {
 		W.Ref("toggle", "behavior.protectOpenGuideQuests"),
 		{ kind = "button", button = L["Review"], label = L["Quest items"], onClick = function()
-			win:Hide()
+			if win then win:Hide() end
 			UI.ShowQuestRoom("items")
 		end },
 		{ kind = "button", button = L["Route"], label = L["Hand in quests in this zone"], onClick = function()
-			if ns.Handins.StartZone() then win:Hide() end
+			if ns.Handins.StartZone() and win then win:Hide() end
 		end },
 	} }, true)
 	add({ page = page, section = L["Lookup"], controls = {
@@ -1169,7 +1169,7 @@ do
 	} }, true)
 	add({ page = page, section = L["Guide window"], controls = {
 		{ kind = "button", button = L["View tabs"], label = L["More guide tabs"], onClick = function()
-			win:Hide()
+			if win then win:Hide() end
 			UI.ShowPicker()
 			UI.Picker.SetView("current")
 		end },
@@ -1179,7 +1179,7 @@ do
 			onClick = function()
 				local item = stepMapItem()
 				if not item then return end
-				if not ns.Compat.InCombat() then win:Hide() end
+				if win and not ns.Compat.InCombat() then win:Hide() end
 				item.onClick()
 			end },
 	} }, true)
