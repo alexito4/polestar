@@ -226,14 +226,17 @@ local function elsewhere(active)
 	if others then return others end
 	local E, D = ns.Engine, ns.Dungeons
 	local tabs = E.TabLiveSteps and E.TabLiveSteps() or {}
-	local routes, keys, quests = {}, {}, {}
+	local routes, keys, quests, protected = {}, {}, {}, {}
 	for pass = 1, 2 do
 		for _, t in ipairs(tabs) do
 			local g = t.guide
 			if g and leveling(g) == (pass == 1) then
 				if g.id ~= active.id then routes[#routes + 1] = { plan = planOf(g), live = t.live, leveling = pass == 1 } end
 				local lk = g.lookup
-				if lk and (lk.kind == "pickup" or lk.kind == "handin") and lk.id ~= nil then keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin" } end
+				local persistent = D and D.DungeonGuideKey and D.DungeonGuideKey(g)
+				if lk and (lk.kind == "pickup" or lk.kind == "handin" or persistent) and lk.id ~= nil then
+					keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin", guide = persistent and g or nil }
+				end
 				-- Several dungeons' pick-up or hand-in guide (Dungeons.PickupsGuide, HandinsGuide): each of them.
 				if lk and (lk.kind == "pickups" or lk.kind == "handins") and type(lk.id) == "string" then
 					for k in lk.id:gmatch("[^,]+") do keys[#keys + 1] = { key = k, handin = lk.kind == "handins" } end
@@ -250,12 +253,32 @@ local function elsewhere(active)
 					local q = quests[pq.id]
 					if not q then quests[pq.id] = { key = k.key, title = title, handin = k.handin }
 					elseif k.handin then q.handin = true end
+					if k.guide then
+						protected[pq.id] = k.guide
+						for _, id in ipairs(pq.chain or {}) do protected[id] = k.guide end
+					end
+				end
+				if k.guide then
+					for _, step in ipairs(k.guide.steps) do
+						for _, goal in ipairs(step.goals) do
+							if goal.quest then protected[goal.quest] = k.guide end
+						end
+					end
 				end
 			end
 		end
 	end
-	others = { routes = routes, dungeons = quests, dungeonKeys = keys }
+	others = { routes = routes, dungeons = quests, protected = protected, dungeonKeys = keys }
 	return others
+end
+
+-- A Dungeon Guide covers its dungeon's quests throughout the run, including
+-- those the pickup planner leaves as "In your log already".
+function Plan.DungeonGuideForQuest(q)
+	local E, D = ns.Engine, ns.Dungeons
+	if not (D and D.GuideEnabled and D.GuideEnabled() and E and E.GetGuide) then return nil end
+	local active = E.GetGuide()
+	return active and elsewhere(active).protected[q] or nil
 end
 
 -- Guides and open dungeons ahead on the active route (and other open tabs),
@@ -541,7 +564,7 @@ function Plan.Unneeded()
 		elseif (status == "later" or (status == "other" and r.via == "later")) and grey(C, q, level) and E and E.GreyLeftOut and E.GreyLeftOut(r.guide, q, level) then
 			status = "grey"
 		end
-		if (NEVER[status] or status == "grey") and not Plan.OpensAhead(q) and not Plan.UsedAhead(q, status == "grey") then
+		if (NEVER[status] or status == "grey") and not Plan.DungeonGuideForQuest(q) and not Plan.OpensAhead(q) and not Plan.UsedAhead(q, status == "grey") then
 			local guideTitle = r.guide and active and r.guide ~= active.id and (r.title or r.guide) or nil
 			local fromGuide = (status == "unplanned" or (status == "grey" and r.status == "unplanned"))
 				and active and plan and leftGuideFor(q, active, plan, player) or nil
@@ -691,7 +714,7 @@ function Plan.LogOverflow()
 	-- here: the live step's quests, then each one named, so a grey quest
 	-- handed in later (Unneeded lists it) is not named twice.
 	for _, u in ipairs(Plan.Unneeded() or {}) do
-		if #drop < want and not here[u.quest] then
+		if #drop < want and not here[u.quest] and not Plan.DungeonGuideForQuest(u.quest) then
 			drop[#drop + 1] = { quest = u.quest, title = u.title }
 			here[u.quest] = true
 		end
@@ -700,7 +723,7 @@ function Plan.LogOverflow()
 		local later = {}
 		for _, q in ipairs(log) do
 			local r = Plan.GetTurnIn(q)
-			if not here[q] and (r.status == "future" or r.status == "later") then
+			if not here[q] and not Plan.DungeonGuideForQuest(q) and (r.status == "future" or r.status == "later") then
 				-- A hand-in beyond the plan (`carried`) comes after every planned one.
 				later[#later + 1] = { quest = q, title = C.GetQuestTitle(q), chapter = r.chapter or math.huge, step = r.step or 0 }
 			end
