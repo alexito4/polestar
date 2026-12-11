@@ -35,3 +35,23 @@ deployment status.
    the new `next` tip. Preserve remaining fork behavior and toggle coverage
    when replacing a local change with its upstream counterpart. Reverify and
    deploy the combined result.
+
+## Build a customized release ZIP
+
+Use the published Polestar addon ZIP and its `SHA256SUMS`. For the source
+candidate, start at that exact release tag and apply the addon delta between
+the combined branch and its recorded upstream base. Resolve overlaps with the
+release in that checkout and verify the resulting customization behavior.
+
+Run the overlay from the repository with the verified candidate commit:
+
+```sh
+python3 tools/fork-release-overlay.py vVERSION CANDIDATE_SHA \
+  /path/to/Polestar-VERSION.zip /path/to/SHA256SUMS \
+  /path/to/Polestar-VERSION-custom.zip
+```
+
+The overlay checks the official ZIP hash and matches every changed stock file
+against the release tag. It preserves the other ZIP entries. Test the unpacked
+result with the candidate's Forge addon tests and the release smoke test before
+using it on Windows.
