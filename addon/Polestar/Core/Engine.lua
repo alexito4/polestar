@@ -45,6 +45,7 @@ ns.RegisterDefaults("behavior", {
 	lostQuests = "ask", -- "ask" | "back" | "skip": a quest the route had passed that leaves the log (abandoned, failed): the window asks, or the guide goes back for it or skips it at once (Own.holdLost)
 	suggestFrom = { "guides" }, -- pack ids suggestions come from (Guides.SuggestSelected); ours fill in
 	whileHere = true, -- "While you're here": a quick objective of a later step close by, as one line under the step (Own.hereBuild)
+	whileHereAllGuides = false,
 	whileHereRadius = 180, -- yards from the centre of a place its target spawns (Spots.dist, never the area's edge) at which it shows (60-400); it goes past 100/60 of that, at most Own.HERE_CLEAR_MAX
 	whileHereTurnins = true, -- also a quest ready to hand in whose NPC is little out of the way (Own.hereDetour)
 	whileHereTurninSeconds = 20, -- seconds of extra walking a hand-in may cost (0-60); an NPC in the town the player rests in counts whatever it costs
@@ -9107,7 +9108,7 @@ function Own.workWaypoint()
 		local wp = as and waypointOf(ag, aim, nil, as)
 		if wp then return wp end
 		local here = Own.hereOf(aim)
-		wp = here and waypointOf(here.g, aim, here.seenAt, here.s)
+		wp = here and Own.hereWaypoint(here)
 		if wp then return wp end
 	end
 	-- An escort under way, in any step of the guide, leads to where its walk ends, saying whom to escort
@@ -9304,7 +9305,7 @@ end
 local function sameWaypoint(a, b)
 	if a == b then return true end
 	if not a or not b then return false end
-	return a.stepIndex == b.stepIndex and a.goalIndex == b.goalIndex and a.map == b.map
+	return a.stepIndex == b.stepIndex and a.goalIndex == b.goalIndex and a.hereGuide == b.hereGuide and a.map == b.map
 		and a.x == b.x and a.y == b.y and a.f == b.f
 		and a.label == b.label and a.kind == b.kind and a.r == b.r
 		and a.z == b.z and a.area == b.area and a.search == b.search and a.placeGoal == b.placeGoal
@@ -11931,7 +11932,8 @@ local function updateTicker()
 	-- (Own.hereLater) counts as candidates: the poll starts with the
 	-- evaluation, as when the build ran inside it, and runs that build first
 	-- if it comes before it (Own.hereTick).
-	if not need then need = Own.hereQueued or Own.hereAllN > 0 or Own.hereOnN > 0 or Own.hereFlyN > 0 or Own.hereGatherN > 0 or Own.hereVendorN > 0 or Own.hereTabN > 0 end
+	if not need then need = Own.hereQueued or Own.hereAllN > 0 or Own.hereOnN > 0 or Own.hereFlyN > 0 or Own.hereGatherN > 0 or Own.hereVendorN > 0 or Own.hereTabN > 0
+		or (guide and computed and ns.Get("behavior.whileHere") and ns.Get("behavior.whileHereAllGuides")) end
 	if need and not ticker then
 		ticker = ns.NewTicker(ARRIVAL_POLL, checkArrival)
 	elseif not need and ticker then
@@ -17462,6 +17464,7 @@ end
 function Own.hereKey(e)
 	local goal = e.goal
 	local q = goal.quest
+	if not q then return e.openKey or false end
 	if e.kind == "turnin" then return "t" .. q end
 	if e.kind == "take" then return "a" .. q end
 	-- Quests that pay with one stack of an item (Vulture Gizzard for three Blasted Lands quests, #3549) read as one
@@ -17482,7 +17485,7 @@ end
 -- measures to the nearest of them (Own.hereTick) yet reads the earliest
 -- step, the one the route reaches first (e.first, e.near from it), and a
 -- dismiss or an expiry is for them all.
-function Own.hereGroups(list, n)
+function Own.hereGroups(list, n, allGuides)
 	local seen, kept = nil, 0
 	for i = 1, n do
 		local e = list[i]
@@ -17501,7 +17504,9 @@ function Own.hereGroups(list, n)
 		if not key then
 			kept = kept + 1
 			list[kept] = e
-		elseif e.kind ~= "work" then
+		elseif allGuides and e.kind == "take" and seen and seen[key] then
+			-- A stock hand-in line already includes this pickup.
+		elseif e.kind ~= "work" and not allGuides then
 			if not (seen and seen[key]) then
 				kept = kept + 1
 				list[kept] = e
@@ -17526,7 +17531,7 @@ function Own.hereGroups(list, n)
 			local first = group[1]
 			for k = 1, #group do
 				local e = group[k]
-				e.group, e.first, e.near = group, first.s, first.near
+				e.group, e.first, e.near = group, e.tab and e.s or first.s, first.near
 			end
 		end
 	end
@@ -17953,10 +17958,11 @@ end
 -- first (they count as done for a's prerequisites); nil at the NPC's window,
 -- where the game offering it says they are met. `near`: step i is one of the
 -- route's next AHEAD (a timed quest may be, Own.aheadLimitOk).
-function Own.aheadOk(i, j, a, ready, near)
+-- `suggest`: an all-guides reminder, which does not auto-accept the quest.
+function Own.aheadOk(i, j, a, ready, near, suggest)
 	local q = a.quest
 	if not q then return false, "no quest" end
-	if a.optional then return false, "optional" end
+	if a.optional and not suggest then return false, "optional" end
 	-- One of several to pick from: the choice is made at its own step.
 	if a.either then return false, "either" end
 	if Own.goalSkipped(i, j) then return false, "goal skipped" end
@@ -17973,11 +17979,11 @@ function Own.aheadOk(i, j, a, ready, near)
 	local lvl = tonumber(a.minLevel)
 	if lvl and (player.level or 1) < lvl then return false, "needs level " .. lvl end
 	local qlvl = tonumber(a.qlvl)
-	if qlvl and qlvl > (player.level or 1) + Own.HERE_ABOVE then return false, "quest level " .. qlvl .. " too high" end
-	if a.limit and not near then return false, "timed" end
+	if not suggest and qlvl and qlvl > (player.level or 1) + Own.HERE_ABOVE then return false, "quest level " .. qlvl .. " too high" end
+	if a.limit and not (near or suggest) then return false, "timed" end
 	-- An escort (compiled `escort`) starts walking the moment it is taken:
 	-- never ahead of its own step, which carries the warning (#1618).
-	if a.escort then return false, "escort" end
+	if a.escort and not suggest then return false, "escort" end
 	local u = unavailableFor(a)
 	if u then return false, "unavailable (" .. tostring(u.reason) .. ")" end
 	if ready then
@@ -18011,7 +18017,7 @@ function Own.aheadOk(i, j, a, ready, near)
 			if not any then return false, "needs " .. a.pre[1] end
 		end
 	end
-	if a.limit then
+	if a.limit and not suggest then
 		local c, x, y = goalWorld(a)
 		if not (c and Own.aheadLimitOk(a, a.npc, c, x, y)) then return false, "timed: the walk to its hand-in does not fit" end
 	end
@@ -18887,6 +18893,195 @@ function Own.hereDirect(list, n, live, nearTo)
 	return n
 end
 
+-- All open guides indexes authored work by world position. Moving across a
+-- cell or changing quest/progress state checks only the nearby goals.
+Own.HERE_OPEN_CELL = 300
+Own.hereOpenIndex = setmetatable({}, { __mode = "k" })
+Own.HERE_OPEN_VERBS = {
+	accept = true, turnin = true, complete = true, kill = true, collect = true, interact = true, use = true,
+	talk = true, train = true, learn = true, buy = true, auction = true, craft = true, cast = true,
+	explore = true, enter = true, task = true, getfp = true, sethome = true, vendor = true, spec = true,
+}
+
+function Own.hereOpenCell(c, x, y)
+	local size = Own.HERE_OPEN_CELL
+	if c and x and y then return c, math.floor(x / size), math.floor(y / size) end
+end
+
+function Own.hereOpenPlaces(gde)
+	local idx = {}
+	local function add(s, g, goal, at)
+		if not (at.map and at.x and at.y) then return end
+		local c, x, y = goalWorld(at)
+		local _, gx, gy = Own.hereOpenCell(c, x, y)
+		if not gx then
+			idx.retry = GetTime() + Own.HERE_INDEX_RETRY
+			return
+		end
+		local continent = idx[c] or {}
+		local col = continent[gx] or {}
+		local cell = col[gy] or {}
+		idx[c], continent[gx], col[gy] = continent, col, cell
+		cell[#cell + 1] = { s = s, g = g, goal = goal, place = at, x = x, y = y }
+	end
+	for s, step in ipairs(gde.steps) do
+		for g, goal in ipairs(step.goals) do
+			if Own.HERE_OPEN_VERBS[goal.t] then
+				add(s, g, goal, goal)
+				for _, p in ipairs(goal.candidates or NONE) do add(s, g, goal, p) end
+				for _, p in ipairs(goal.spots or NONE) do
+					add(s, g, goal, { map = p.map or goal.map, x = p.x, y = p.y, f = p.f or goal.f, z = p.z, lvl = p.lvl, npc = p.npc })
+				end
+			end
+		end
+	end
+	Own.hereOpenIndex[gde] = idx
+	return idx
+end
+
+-- Spread cold indexes across frames, as with background tab evaluation.
+-- A tab closed before its turn is never indexed.
+function Own.hereOpenIndexNext()
+	Own.hereOpenIndexQueued = false
+	if not (ns.Get("behavior.whileHere") and ns.Get("behavior.whileHereAllGuides")) then return end
+	if Compat().InCombat() then
+		Own.hereDirty, Own.hereOwed = true, true
+		return
+	end
+	for _, tab in ipairs(tabs) do
+		local gde = tab.guide
+		local idx = Own.hereOpenIndex[gde]
+		if not Guides.OtherFaction(gde, player) and (not idx or (idx.retry and GetTime() >= idx.retry)) then
+			Own.hereOpenPlaces(gde)
+			Own.hereDirty = true
+			Own.hereLater()
+			return
+		end
+	end
+end
+
+function Own.hereOpenAction(s, g, goal)
+	local C, q, t = Compat(), goal.quest, goal.t
+	if t == "accept" then
+		if Own.logRoom() + Own.LOG_SPARE > 0 and Own.aheadOk(s, g, goal, Own.READY_NONE, false, true) then return "take", 0 end
+		return nil
+	end
+	if q and (C.IsQuestFailed(q) or not (C.IsOnQuest(q) or goal.direct)) then return nil end
+	if (goal.minLevel and player.level < goal.minLevel)
+		or (goal.item and t == "use" and C.GetItemCount(goal.item) < 1) then return nil end
+	if t == "craft" then
+		if goal.spell and not C.IsSpellKnown(goal.spell) then return nil end
+		for _, reagent in ipairs(goal.reagents or NONE) do
+			if C.GetItemCount(reagent.item) < (reagent.count or 1) then return nil end
+		end
+	end
+	if t == "turnin" then
+		if not (goal.direct or C.IsQuestReadyForTurnIn(q)) then return nil end
+		if goal.direct and (not select(2, Own.itemGate(guide.steps[s]))
+			or missingPre(goal) or Own.questSkipped(q)) then return nil end
+	elseif q and C.IsQuestReadyForTurnIn(q) then
+		return nil
+	end
+	local status, cur, count = goalStatus(s, g, goal, true)
+	if status ~= "active" then return nil end
+	if t == "turnin" then return "turnin", 0 end
+	return "work", count and math.max(0, count - (cur or 0)) or nil
+end
+
+function Own.hereOpenTab(list, n, tab, localPlaces, seen, cx, cy, px, py)
+	local radius = math.ceil(Own.HERE_CLEAR_MAX / Own.HERE_OPEN_CELL)
+	local nearest, ordered = {}, {}
+	for x = cx - radius, cx + radius do
+		local col = localPlaces[x]
+		if col then
+			for y = cy - radius, cy + radius do
+				for _, e in ipairs(col[y] or NONE) do
+					local goal, at = e.goal, e.place
+					local d = (e.x - px) ^ 2 + (e.y - py) ^ 2
+					if not seen[goal] and Guides.CandidateMatches(at, player)
+						and (not (at.lvl or goal.lvl) or (at.lvl or goal.lvl) <= Own.hereTop) then
+						local pick = nearest[goal]
+						if not pick then
+							pick = { e = e, d = d, places = {} }
+							nearest[goal], ordered[#ordered + 1] = pick, goal
+						end
+						pick.places[#pick.places + 1] = e
+						if d < pick.d then pick.e, pick.d = e, d end
+					end
+				end
+			end
+		end
+	end
+	local applies = {}
+	for _, goal in ipairs(ordered) do
+		local pick = nearest[goal]
+		local e = pick.e
+		local s, g, at = e.s, e.g, e.place
+		if (tab ~= tabs[activeIndex] or s ~= computed) then
+			if applies[s] == nil then
+				local step = guide.steps[s]
+				applies[s] = stepApplies(step) and not isSkipped(s) and not Own.sectionPassed(s)
+					and not Own.groupPending(step) and not Own.dungeonPending(step) or false
+			end
+			local kind, left
+			if applies[s] then kind, left = Own.hereOpenAction(s, g, goal) end
+			if kind then
+				n = n + 1
+				local subject = goal.item or goal.spell or goal.skillLine or goal.npc or goal.object
+				local key
+				if not goal.quest then
+					key = subject and table.concat({ goal.t, subject, goal.count or goal.rank or "" }, ":")
+						or table.concat({ goal.t, goal.text or s, at.map, at.x, at.y, at.f or "" }, ":")
+				end
+				list[n] = { s = s, g = g, goal = goal, place = at, openPlaces = pick.places, tab = tab, openKey = key, kind = kind, left = left, places = 1,
+					budget = Own.hereSeconds, detour = 0, near = false, on = false, since = 0, yards = 0, seen = false, spot = false, pick = 0 }
+			end
+		end
+	end
+	return n
+end
+
+function Own.hereOpenCollect(list, n, c, px, py)
+	local pc, x, y = Own.hereOpenCell(c, px, py)
+	Own.hereOpenC, Own.hereOpenX, Own.hereOpenY = pc, x, y
+	if not pc then return n end
+	local seen = {}
+	for i = 1, n do seen[list[i].goal] = true end
+	local was = loaded
+	for _, tab in ipairs(tabs) do
+		local gde = tab.guide
+		if not Guides.OtherFaction(gde, player) then
+			local idx = Own.hereOpenIndex[gde]
+			if idx and idx[pc] then
+				use(tab)
+				n = Own.hereOpenTab(list, n, tab, idx[pc], seen, x, y, px, py)
+			end
+			if (not idx or (idx.retry and GetTime() >= idx.retry)) and not Own.hereOpenIndexQueued then
+				Own.hereOpenIndexQueued = true
+				ns.After(0, Own.hereOpenIndexNext)
+			end
+		end
+	end
+	use(was)
+	return Own.hereGroups(list, n, true)
+end
+
+function Own.hereCollectAll(list, live, pc, px, py)
+	return Own.hereOpenCollect(list, Own.hereCollect(list, live, pc), pc, px, py)
+end
+
+-- A background suggestion is previewed and aimed in its own guide's
+-- context. The selected tab and every tab's live step stay where they were.
+function Own.hereWaypoint(e)
+	if not e.tab then return waypointOf(e.g, e.goal, e.seenAt, e.s) end
+	local was = loaded
+	use(e.tab)
+	local wp = waypointOf(e.g, e.goal, e.place, e.s)
+	if wp then wp.hereGuide = guide.id end
+	use(was)
+	return wp
+end
+
 -- The build an evaluation queued (evaluate), the frame after it; nothing
 -- when an earlier build has caught up. The arrival poll runs while there are
 -- candidates to measure (updateTicker), and a clicked line that went asks
@@ -18920,7 +19115,7 @@ function Own.hereBuild()
 	Own.hereCodexLoaded = (X and X.IsLoaded and X.IsLoaded()) and true or false
 	Own.hereDungeonsList = false
 	Own.hereMap = Compat().GetPlayerMapPosition() or false
-	local pc = Compat().GetPlayerWorldPosition()
+	local pc, px, py = Compat().GetPlayerWorldPosition()
 	local aimed = false
 	if Own.hereGuide ~= guide then
 		aimed = Own.hereClear(false)
@@ -18939,7 +19134,10 @@ function Own.hereBuild()
 		-- answer once (Own.doneMemo), however many lines and checks ask it.
 		local fresh = not Own.doneMemo
 		if fresh then Own.doneMemo = {} end
-		local ok, got = pcall(Own.hereCollect, list, live, pc)
+		local was = loaded
+		local collect = ns.Get("behavior.whileHereAllGuides") and Own.hereCollectAll or Own.hereCollect
+		local ok, got = pcall(collect, list, live, pc, px, py)
+		use(was)
 		if fresh then Own.doneMemo = nil end
 		if not ok then error(got, 0) end
 		n = got
@@ -18985,7 +19183,7 @@ function Own.hereBuild()
 		if e then
 			e.on, e.since, e.yards, e.serial, e.view, e.spot, e.seen = true, cur.since, cur.yards, cur.serial, cur.view, cur.spot, cur.seen
 			if e.goal ~= cur.goal then e.spot, e.view, changed = false, false, true end
-			if e.first ~= cur.first or e.near ~= cur.near then e.view, changed = false, true end
+			if e.first ~= cur.first or e.near ~= cur.near or e.place ~= cur.place or e.tab ~= cur.tab then e.view, changed = false, true end
 			if e.left ~= cur.left then
 				-- Worked on: its time starts again.
 				e.since, e.view, changed = GetTime(), false, true
@@ -19259,6 +19457,18 @@ end
 -- the places are resolved.
 function Own.hereDistance(e, c, px, py)
 	local goal = e.goal
+	if e.tab then
+		if c ~= Own.hereOpenC then return nil end
+		local best, place
+		for _, at in ipairs(e.openPlaces) do
+			if aim ~= goal or at.place == e.place then
+				local d = (at.x - px) ^ 2 + (at.y - py) ^ 2
+				if not best or d < best then best, place = d, at.place end
+			end
+		end
+		if place ~= e.place then e.place, e.view = place, false end
+		return best and math.sqrt(best)
+	end
 	local best = nil
 	if e.kind == "work" then
 		local spots = goal.spots
@@ -19352,6 +19562,7 @@ end
 -- never past HERE_FAR (a flight master: e.far, Own.hereFlyBuild).
 Own.HERE_RADIAL = { work = true, gather = true, tab = true }
 function Own.hereIn(e, d)
+	if e.tab then return d <= Own.hereRadius end
 	if not Own.HERE_RADIAL[e.kind] then
 		if Own.hereAt(e, d) then return true end
 		return not e.soon and d <= (e.far or Own.HERE_FAR) and (e.town or (e.budget > 0 and e.detour <= e.budget))
@@ -19374,6 +19585,7 @@ end
 -- HERE_SLACK more; never further than HERE_CLEAR_MAX.
 function Own.herePast(e, d)
 	local clear, top = Own.HERE_CLEAR, Own.HERE_CLEAR_MAX
+	if e.tab then return d > math.min(Own.hereRadius * clear, top) end
 	if not Own.HERE_RADIAL[e.kind] then
 		if Own.hereAt(e, d) then return false end
 		if e.soon then return d > Own.HERE_AT * clear end
@@ -19479,7 +19691,7 @@ end
 function Own.hereMayShow(e, d)
 	local T = ns.Transit
 	if T and T.Riding and T.Riding() then return false end
-	if not Own.HERE_RADIAL[e.kind] then
+	if not e.tab and not Own.HERE_RADIAL[e.kind] then
 		if not Own.hereTurninOk(e, d) then return false end
 		Own.hereWalked[e.goal] = nil
 		return true
@@ -19487,7 +19699,7 @@ function Own.hereMayShow(e, d)
 	if e.seen then return true end
 	local nav = ns.Nav
 	if not (nav and nav.EstimateTravel) then return true end
-	local goal, s, to = e.goal, e.spot, Own.hereTo
+	local goal, s, to = e.place or e.goal, e.spot, Own.hereTo
 	to.map, to.f = goal.map, goal.f
 	to.x, to.y = s and s.x or goal.x, s and s.y or goal.y
 	local ok, seconds = pcall(nav.EstimateTravel, nil, to, true, true)
@@ -19631,6 +19843,12 @@ end
 -- share a frame (after a fight, the build held back and the poll's measure
 -- made the slowest frame of a kill and its loot: 0.4.5 RC3, Fitz's probe).
 function Own.hereTick(c, px, py)
+	if c and guide and computed and ns.Get("behavior.whileHere") and ns.Get("behavior.whileHereAllGuides") and not Compat().InCombat() then
+		local pc, x, y = Own.hereOpenCell(c, px, py)
+		if pc ~= Own.hereOpenC or x ~= Own.hereOpenX or y ~= Own.hereOpenY then
+			Own.hereDirty, Own.hereQueued = true, true
+		end
+	end
 	if Own.hereQueued then
 		Own.hereLater()
 		return false
@@ -19816,7 +20034,17 @@ function Own.hereViewOf(e)
 	end
 	if not v then
 		local goal, left = e.goal, e.left
+		local was = loaded
+		if e.tab then use(e.tab) end
 		v = goalView(e.s, e.g, goal, "current", nil)
+		if e.tab then
+			local at = e.place
+			v.map, v.x, v.y, v.f, v.z = at.map, at.x, at.y, at.f, at.z
+			v.hereGuide, v.hereGoal = guide.id, goal
+			v.hereSub = L["%s · Step %d"]:format(guide.title, Engine.StepNumberOf(guide, e.s) or e.s)
+			v.hereTip = v.hereSub
+			use(was)
+		end
 		v.step, v.firstStep, v.here, v.left, v.appeared, v.later = e.s, e.first or e.s, e.kind, left, e.serial, not e.near
 		-- A stranded hand-in's line and a later guide's pick-up say why
 		-- (Own.hereStranded, Own.hereNext), not a step.
@@ -19828,7 +20056,7 @@ function Own.hereViewOf(e)
 		if goal.quest and ns.RoutePlan then _, kept = ns.RoutePlan.KeptFor(goal.quest) end
 		if kept and e.s == Own.STRAND_STEP then
 			v.hereSub = L["Kept for %s"]:format(kept)
-		elseif kept then
+		elseif kept and not e.tab then
 			v.keptFor = kept
 		end
 		local text
@@ -19873,7 +20101,7 @@ function Own.hereViewOf(e)
 			if e.opened then
 				-- Behind the player, opened by a profession learned since (#2749): "“Camping 101: Mining” at Sam Sarsaparilla".
 				text = npc and L["%s at %s"]:format(title, npc) or title
-			elseif e.soon then
+			elseif e.soon or e.tab then
 				text = v.text or ""
 			else
 				text = (not npc or Own.namesake(raw, npc)) and L["Take %s from them: saves a trip back"]:format(title)
@@ -19884,6 +20112,8 @@ function Own.hereViewOf(e)
 			-- A placed `complete` (#2484): the quest and how it is done there, in
 			-- the guide's own note ("/sit by her campfire until you get Boosted Rest").
 			text = goal.note and goal.note ~= "" and L["%s: %s"]:format(v.text or "", goal.note) or (v.text or "")
+		elseif e.tab and not left then
+			text = v.text or ""
 		else
 			text = L["%s, %d more"]:format(v.text or "", left)
 		end
@@ -19927,7 +20157,7 @@ function Engine.AimWhileHere(i)
 	cur.seenAt = Own.hereSeenAt(cur)
 	-- The arrow leads to the spot the row measures to, until it is reached.
 	if not cur.seenAt and cur.spot and cur.goal.spots then Spots.chosen[cur.goal], Spots.pinned[cur.goal] = cur.spot, cur.spot end
-	if not waypointOf(cur.g, cur.goal, cur.seenAt, cur.s) then return false end
+	if not Own.hereWaypoint(cur) then return false end
 	aim, cur.since = cur.goal, GetTime()
 	evaluate()
 	return true
@@ -20071,7 +20301,15 @@ end
 -- settings, and a spell or recipe learned (a pick-up's step `when !knows`: a
 -- camp item closes its Camping 101, #4613).
 function Own.hereChanged() Own.hereDirty = true end
-for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "PLAYER_LEVEL_UP" }) do
+ns.On("TABS_CHANGED", function()
+	if not (ns.Get("behavior.whileHere") and ns.Get("behavior.whileHereAllGuides")) then return end
+	Own.hereDirty = true
+	if not Own.hereQueued then
+		Own.hereQueued = true
+		ns.After(0, Own.hereLater)
+	end
+end)
+for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP" }) do
 	ns.RegisterEvent(event, Own.hereChanged)
 end
 -- The bags changed: an evaluation (and the candidates again) only when an
@@ -23564,7 +23802,7 @@ function Own.hereWants(questID, kind)
 	for i = 1, Own.hereOnN do
 		local e = Own.hereOn[i]
 		local goal = e.goal
-		if e.kind == kind and goal.quest == questID
+		if not e.tab and e.kind == kind and goal.quest == questID
 			and (e.s == Own.NEXT_STEP or e.s == Own.DUNGEON_STEP or e.s < 1 and Own.openGuidesHandIn(questID)
 				or e.s >= 1 and Own.groupPending(guide.steps[e.s]) ~= questID and not Own.dungeonPending(guide.steps[e.s]))
 			and (kind ~= "take" or goal.npc == npc or goal.object == npc) then return true end
