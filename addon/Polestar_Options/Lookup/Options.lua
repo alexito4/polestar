@@ -17,6 +17,9 @@ local ok, err = ns.RegisterOptions({
 	toggle = { kind = "toggle", key = "lookup.enabled", label = L["Lookup"], search = "where to get, item source, drop, farm, find item, mount, pet, database",
 		help = L["Search every item, mount, pet, NPC and quest, and see where it comes from (/pole lookup)."] },
 	controls = {
+		{ kind = "toggle", key = "lookup.farming", label = L["Farming guides"], disabled = disabled,
+			search = "cloth, tailoring, enchanting, disenchant, gathering, mining, herbalism, skinning, fishing",
+			help = L["Find farming routes, gathering areas, and fishing spots in Lookup."] },
 		{ kind = "toggle", key = "lookup.tooltip", label = L["Sources on item tooltips"], disabled = disabled, search = "drop source, where it drops, tooltip",
 			help = L["The best one or two places to get an item, ranked for this character."] },
 		{ kind = "toggle", key = "lookup.altClick", label = L["Click an item for a guide"], disabled = disabled,
