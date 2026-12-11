@@ -700,7 +700,7 @@ function Plan.LogOverflow()
 	-- here: the live step's quests, then each one named, so a grey quest
 	-- handed in later (Unneeded lists it) is not named twice.
 	for _, u in ipairs(Plan.Unneeded() or {}) do
-		if #drop < want and not here[u.quest] then
+		if #drop < want and not here[u.quest] and not Plan.DungeonGuideForQuest(u.quest) then
 			drop[#drop + 1] = { quest = u.quest, title = u.title }
 			here[u.quest] = true
 		end
@@ -709,7 +709,7 @@ function Plan.LogOverflow()
 		local later = {}
 		for _, q in ipairs(log) do
 			local r = Plan.GetTurnIn(q)
-			if not here[q] and (r.status == "future" or r.status == "later") then
+			if not here[q] and not Plan.DungeonGuideForQuest(q) and (r.status == "future" or r.status == "later") then
 				-- A hand-in beyond the plan (`carried`) comes after every planned one.
 				later[#later + 1] = { quest = q, title = C.GetQuestTitle(q), chapter = r.chapter or math.huge, step = r.step or 0 }
 			end

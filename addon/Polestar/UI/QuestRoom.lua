@@ -78,10 +78,13 @@ local function syncPicked()
 end
 
 local function abandonPicked()
+	for q in pairs(picked) do
+		if ns.RoutePlan.DungeonGuideForQuest(q) then picked[q] = nil end
+	end
 	local toDrop = {}
 	for i = 1, #shownQuests do
 		local q = shownQuests[i]
-		if picked[q] and not ns.RoutePlan.DungeonGuideForQuest(q) then toDrop[#toDrop + 1] = q end
+		if picked[q] then toDrop[#toDrop + 1] = q end
 	end
 	if #toDrop == 0 then return end
 	local dropped = 0
@@ -257,12 +260,16 @@ local function row(i)
 	end)
 	r.GuideMe.psPadLabel = r.GuideMe.psTip
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
+		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
+	end, { ghost = true, danger = true, height = 24 })
+	local abandon = r.Abandon:GetScript("OnClick")
+	r.Abandon:SetScript("OnClick", function(self, ...)
 		if ns.RoutePlan.DungeonGuideForQuest(self.psQuest) then
 			UI.LayoutQuestRoom()
 			return
 		end
-		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
-	end, { ghost = true, danger = true, height = 24 })
+		abandon(self, ...)
+	end)
 	r.Dungeon = W.IconButton(r, "icon-dungeon", 24, nil, function(self)
 		if self.psKey and ns.Dungeons and ns.Dungeons.Open then ns.Dungeons.Open(self.psKey) end
 	end, 16)
@@ -423,9 +430,8 @@ function UI.LayoutQuestRoom()
 			r.psTip = nil
 			local xp, known = nil, false
 			local left = 0
-			local owner = ns.RoutePlan.DungeonGuideForQuest(u.quest)
 			-- Quests a later guide hands in are kept: no tick to abandon them.
-			if tidy and sec.kind ~= "later" and not owner then
+			if tidy and sec.kind ~= "later" then
 				shownQuests[#shownQuests + 1] = u.quest
 				inList[u.quest] = true
 				r.Check:SetChecked(picked[u.quest] == true)
@@ -433,6 +439,13 @@ function UI.LayoutQuestRoom()
 				left = 26
 			else
 				r.Check:Hide()
+			end
+			local dungeonOwner = ns.RoutePlan.DungeonGuideForQuest(u.quest)
+			if dungeonOwner and left > 0 then
+				shownQuests[#shownQuests] = nil
+				inList[u.quest] = nil
+				r.Check:Hide()
+				left = 0
 			end
 			r.Title:ClearAllPoints()
 			r.Title:SetPoint("TOPLEFT", r, "TOPLEFT", left, -2)
@@ -474,18 +487,20 @@ function UI.LayoutQuestRoom()
 				r.Why:SetText(why)
 				r.Abandon:Show()
 			end
-			if owner then
-				local why = L["In your open guide · %s"]:format(owner.title or owner.id)
-				r.Why:SetText(why)
-				r.psTip = { why }
-				r.Abandon:Hide()
-			end
 			-- The visible buttons, right to left: on the finished-quest lists the
 			-- quest's Guide me (only where its hand-in's place is known: no arrow
 			-- that leads nowhere) takes the right edge and other icons go to its
 			-- left, then Abandon. The XP left of them all; both lines fit to its left.
 			dungeonButton(r, u.quest)
 			r.GuideMe:SetShown(carried and known)
+			if dungeonOwner then
+				local why = L["In your open guide · %s"]:format(dungeonOwner.title or dungeonOwner.id)
+				local details = r.psTip or { r.Why:GetText() }
+				table.insert(details, 1, why)
+				r.Why:SetText(why)
+				r.psTip = details
+				r.Abandon:Hide()
+			end
 			local right, buttonW = nil, 0
 			for _, b in ipairs(carried and { r.GuideMe, r.Dungeon, r.Abandon } or { r.Abandon, r.Dungeon }) do
 				b:ClearAllPoints()
@@ -590,8 +605,6 @@ function UI.GuideCarried(quest)
 	return ns.Handins.Start(quest)
 end
 
-ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
-ns.On("QUEST_LOG_REFRESH", function() UI.LayoutQuestRoom() end)
 local dungeonTabs = ""
 ns.On("TABS_CHANGED", function(tabs)
 	local ids = {}
@@ -606,3 +619,6 @@ ns.On("TABS_CHANGED", function(tabs)
 	dungeonTabs = open
 	UI.LayoutQuestRoom()
 end)
+
+ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
+ns.On("QUEST_LOG_REFRESH", function() UI.LayoutQuestRoom() end)
