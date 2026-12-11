@@ -23,10 +23,10 @@ local function load()
 	return true
 end
 
-build = function(quest, zone)
+build = function(quest, zone, id)
 	local ok, why = load()
 	if not ok then return nil, why end
-	return Handins.BuildGuide(quest, zone)
+	return Handins.BuildGuide(quest, zone, id)
 end
 Handins.BuildGuide = build
 
@@ -55,11 +55,20 @@ function Handins.StartZone()
 	return Handins.Start(nil, zone)
 end
 
+-- Older upstream tabs used a numeric quest id. The fork uses numeric map ids
+-- for zone routes and quest:<id> for new single-quest routes.
+function Handins.Route(id)
+	if type(id) == "number" and id > 0 and id % 1 == 0 then
+		if ns.Compat.MapName(id) then return nil, id end
+		return id
+	end
+	local quest = type(id) == "string" and tonumber(id:match("^quest:(%d+)$"))
+	if quest and quest > 0 then return quest end
+end
+
 -- Lookup restores saved tabs before login, so this registration stays in core.
 Lookup.RegisterPlanner("carried", function(id)
-	if id == "log" then return Handins.BuildGuide() end
-	if type(id) == "number" and id > 0 and id % 1 == 0 then return Handins.BuildGuide(nil, id) end
-	local quest = type(id) == "string" and tonumber(id:match("^quest:(%d+)$"))
-	if quest and quest > 0 then return Handins.BuildGuide(quest) end
+	local quest, zone = Handins.Route(id)
+	if id == "log" or quest or zone then return Handins.BuildGuide(quest, zone, id) end
 	return nil, "unknown"
 end)

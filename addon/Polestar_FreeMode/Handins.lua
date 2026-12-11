@@ -180,17 +180,13 @@ local function same(plan, ids)
 	return plan and not plan.cancelled and plan.signature == signature(ids) and plan.instance == currentInstance()
 end
 
-local function routeQuest(id)
-	return type(id) == "string" and tonumber(id:match("^quest:(%d+)$")) or nil
-end
-
-function Handins.BuildGuide(quest, zone)
+function Handins.BuildGuide(quest, zone, savedId)
 	if not ns.IsLoggedIn() then
 		local title = guideTitle(quest, zone)
 		return { title = title, zone = zone, zoneName = zone and ns.Compat.MapName(zone),
 			steps = { note(title, L["Waiting for your quest log."]) } }
 	end
-	local id, ids = routeId(quest, zone), Handins.Ready(quest)
+	local id, ids = savedId or routeId(quest, zone), Handins.Ready(quest)
 	local plan = plans[id]
 	if not same(plan, ids) then
 		plan = collect(ids, quest, zone)
@@ -229,7 +225,8 @@ function Handins.Refresh(force)
 	for guideId in pairs(openGuides()) do
 		local id = plannerId(guideId)
 		if id then
-			local ids = Handins.Ready(routeQuest(id))
+			local quest = Handins.Route(id)
+			local ids = Handins.Ready(quest)
 			local plan = plans[id]
 			if force or not same(plan, ids) then
 				plans[id] = nil
