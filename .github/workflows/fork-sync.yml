@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '37 5 * * *'
   workflow_dispatch:
+    inputs:
+      upstream_sha:
+        description: Pin from a repair follow-up (leave empty for a normal sync)
+        type: string
+        default: ''
 
 permissions: {}
 concurrency:
@@ -29,9 +34,11 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          REPAIR_UPSTREAM: ${{ inputs.upstream_sha }}
         run: python3 tools/fork-sync/sync.py plan
 
   targeted:
@@ -46,6 +53,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
@@ -99,10 +107,12 @@ jobs:
     outputs:
       passing: ${{ steps.publish.outputs.passing }}
       repair: ${{ steps.publish.outputs.repair }}
+      baseline_needed: ${{ steps.publish.outputs.baseline_needed }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          filter: blob:none
       - id: publish
         env:
           SYNC_PLAN: ${{ needs.plan.outputs.plan }}
@@ -112,7 +122,7 @@ jobs:
 
   upstream-baseline:
     needs: [plan, publish]
-    if: '!cancelled() && needs.publish.outputs.repair != '''''
+    if: ${{ !cancelled() && needs.publish.outputs.baseline_needed == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -141,25 +151,48 @@ jobs:
     timeout-minutes: 125
     permissions:
       actions: write
-      contents: read
+      contents: write
     environment: polestar-fork-repair
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with:
-          persist-credentials: false
       - name: Repair or report
         env:
           SYNC_PLAN: ${{ needs.plan.outputs.plan }}
           DIAGNOSIS: ${{ needs.publish.outputs.repair }}
           BASELINE: ${{ needs.upstream-baseline.outputs.outcome }}
+          BASELINE_NEEDED: ${{ needs.publish.outputs.baseline_needed }}
           T3_WEBHOOK_URL: ${{ secrets.T3_WEBHOOK_URL }}
           T3_SIGNING_KEY: ${{ secrets.T3_SIGNING_KEY }}
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/fork-sync/sync.py resolve
 
-  package:
+  release-source:
     needs: [plan, publish]
     if: '!cancelled() && needs.publish.outputs.passing != '''''
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.discover.outputs.release }}
+      source: ${{ steps.discover.outputs.source }}
+      upstream: ${{ steps.discover.outputs.upstream }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Find a published addon release
+        id: discover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
+          PASSING_FORK: ${{ needs.publish.outputs.passing }}
+        run: python3 tools/fork-sync/package.py discover
+
+  package:
+    needs: release-source
+    if: needs.release-source.outputs.release != ''
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
@@ -170,29 +203,23 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
-      - name: Find a published addon release
-        id: discover
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
-          PASSING_FORK: ${{ needs.publish.outputs.passing }}
-        run: python3 tools/fork-sync/package.py discover
-      - if: steps.discover.outputs.release != ''
-        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
           toolchain: stable
-      - if: steps.discover.outputs.release != ''
-        run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1 unzip
+      - run: sudo apt-get update -q && sudo apt-get install -y -q lua5.1 unzip
       - name: Build and verify the Windows ZIP
         id: build
-        if: steps.discover.outputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          SYNC_PLAN: ${{ needs.plan.outputs.plan }}
-          PASSING_FORK: ${{ needs.publish.outputs.passing }}
-          ADDON_RELEASE: ${{ steps.discover.outputs.release }}
-        run: python3 tools/fork-sync/package.py build
+          PASSING_UPSTREAM: ${{ needs.release-source.outputs.upstream }}
+          PASSING_FORK: ${{ needs.release-source.outputs.source }}
+          ADDON_RELEASE: ${{ needs.release-source.outputs.release }}
+        run: |
+          git fetch --no-tags "https://github.com/Polestar-Guides/polestar.git" "refs/tags/$ADDON_RELEASE:refs/tags/$ADDON_RELEASE"
+          git fetch --no-tags origin "$PASSING_FORK"
+          python3 tools/fork-sync/package.py build
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.build.outputs.packages != ''
         with:
@@ -202,7 +229,7 @@ jobs:
           retention-days: 90
 
   record-package:
-    needs: [publish, package]
+    needs: [release-source, package]
     if: '!cancelled() && needs.package.result == ''success'' && needs.package.outputs.packages != '''''
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -213,7 +240,7 @@ jobs:
       - name: Record the published-release build
         env:
           PACKAGE: ${{ needs.package.outputs.packages }}
-          PASSING_FORK: ${{ needs.publish.outputs.passing }}
+          PASSING_FORK: ${{ needs.release-source.outputs.source }}
         run: |
           [[ "$PACKAGE" =~ ^polestar-windows-v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
           git fetch --no-tags origin "$PASSING_FORK"

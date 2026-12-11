@@ -1,6 +1,6 @@
 # Polestar fork customizations
 
-The combined Windows playtest branch is [windows-playtest-all-open-guides](https://github.com/alexito4/polestar/tree/windows-playtest-all-open-guides). It includes upstream [`b034219781c17ed265aca0d2a73171450a1d8124`](https://github.com/fitzforge/polestar/commit/b034219781c17ed265aca0d2a73171450a1d8124) on `next`, which reports version 0.4.5.
+The current integration branch is [`fork`](https://github.com/alexito4/polestar/tree/fork). The explicit [`branches.json`](../tools/fork-sync/branches.json) registry controls what it includes. The table records the origins of the customizations shipped on the previous Windows playtest branch.
 
 | Customization | Fork changes | Upstream relationship |
 |---|---|---|

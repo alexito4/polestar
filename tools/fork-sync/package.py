@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 
-from sync import FORK, GIT_AUTHOR, UPSTREAM, ancestor, command, git, github, output, sha, summary
+from sync import GIT_AUTHOR, UPSTREAM, ancestor, command, git, github, output, sha, summary
 
 
 TAG = re.compile(r"v(\d+\.\d+\.\d+(?:\.\d+)?)")
@@ -28,7 +28,7 @@ def releases():
                 yield release["published_at"], tag
 
 
-def discover(passing):
+def discover(upstream, passing):
     git("fetch", "--no-tags", "origin", passing)
     available = sorted(releases())
     if not available:
@@ -44,7 +44,19 @@ def discover(passing):
         if not ancestor(sha(f"refs/tags/{tag}"), passing):
             summary(f"Official release `{tag}` is pending until it reaches the passing fork.")
             return
+        marker = f"polestar-windows-source-{tag}"
+        ref = f"refs/tags/{marker}"
+        if git("ls-remote", "--tags", "origin", ref):
+            git("fetch", "--no-tags", "origin", f"{ref}:{ref}")
+            metadata = json.loads(git("for-each-ref", "--format=%(contents:subject)", ref))
+            upstream = metadata["upstream"]
+            passing = sha(ref)
+        else:
+            git(*GIT_AUTHOR, "tag", "--annotate", "--message", json.dumps({"upstream": upstream}), marker, passing)
+            git("push", "origin", f"{ref}:{ref}")
         output("release", tag)
+        output("source", passing)
+        output("upstream", upstream)
         return
     summary("No new upstream addon release to package.")
 
@@ -84,7 +96,8 @@ def build(upstream, passing, tag):
             command("cargo", "test", "--manifest-path", str(release / "rust/Cargo.toml"), "--profile", "quick", "--locked",
                     "-p", "forge-addontest", "--test", "addontest", "release::",
                     env={**os.environ, "POLESTAR_ADDON_DIR": str(addons)})
-            command("sha256sum", package.name, cwd=output_dir, stdout=(output_dir / "SHA256SUMS").open("w"))
+            with (output_dir / "SHA256SUMS").open("w") as checksums:
+                command("sha256sum", package.name, cwd=output_dir, stdout=checksums)
             (output_dir / "SOURCE.txt").write_text(f"Upstream release {tag} {stock}\nUpstream next {upstream}\nPassing fork {passing}\nRelease source {candidate}\n")
         finally:
             git("worktree", "remove", "--force", str(release))
@@ -98,9 +111,9 @@ def main():
     args = parser.parse_args()
     passing = os.environ["PASSING_FORK"]
     if args.stage == "discover":
-        discover(passing)
+        discover(json.loads(os.environ["SYNC_PLAN"])["upstream"], passing)
     else:
-        build(json.loads(os.environ["SYNC_PLAN"])["upstream"], passing, os.environ["ADDON_RELEASE"])
+        build(os.environ["PASSING_UPSTREAM"], passing, os.environ["ADDON_RELEASE"])
 
 
 if __name__ == "__main__":

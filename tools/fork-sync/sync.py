@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -126,12 +127,17 @@ def assemble(upstream, old_fork, branches):
 
 
 def plan():
-    upstream = git("ls-remote", f"https://github.com/{UPSTREAM}.git", "refs/heads/next").split()[0]
-    git("fetch", "--no-tags", f"https://github.com/{UPSTREAM}.git", upstream)
     fetch_fork()
     mirror = fork_head("next")
-    if mirror != upstream:
-        push_branches({"next": (mirror, upstream)})
+    if repair_pin := os.environ.get("REPAIR_UPSTREAM"):
+        if not re.fullmatch(r"[0-9a-f]{40}", repair_pin) or repair_pin != mirror:
+            raise ValueError("The repair's pinned upstream revision was superseded. Dispatch without the repair pin.")
+        upstream = mirror
+    else:
+        upstream = git("ls-remote", f"https://github.com/{UPSTREAM}.git", "refs/heads/next").split()[0]
+        if mirror != upstream:
+            git("fetch", "--no-tags", f"https://github.com/{UPSTREAM}.git", upstream)
+            push_branches({"next": (mirror, upstream)})
     old_fork = fork_head("fork")
     if old_fork != os.environ["GITHUB_SHA"]:
         raise ValueError("The fork branch advanced before this run started. Dispatch from the new head.")
@@ -241,6 +247,7 @@ def publish(data, checks, combined_result):
     summary(f"`fork` remains at `{data['fork']}`.")
     # Missing outcomes and cancelled jobs provide no positive repair evidence.
     if owners or (failures.get("combined") and all(checks.get(name) is True for name in BRANCHES)):
+        output("baseline_needed", "true" if any(isinstance(problem, str) for problem in failures.values()) else "false")
         repair_heads = {name: new for name, (_, new) in refs.items() if name != "fork"}
         repair_heads.update({name: item["head"] for name, item in data["branches"].items() if name not in repair_heads})
         output("repair", json.dumps({"heads": repair_heads, "owners": owners, "failures": failures}, separators=(",", ":")))
@@ -250,18 +257,27 @@ def resolve(data, diagnosis):
     if not diagnosis:
         summary("No reproducible customization failure was established. See the failed jobs for details.")
         return 1
-    if os.environ.get("BASELINE") != "success":
-        summary("Plain upstream did not pass the same hosted suites. See the upstream baseline job. The mirror is current and fork is held.")
-        return 1
+    owners = diagnosis["owners"]
+    if os.environ.get("BASELINE_NEEDED") == "true" and os.environ.get("BASELINE") != "success":
+        summary("Plain upstream did not pass the hosted suites. See the upstream baseline job. The mirror is current and fork is held.")
+        owners = [name for name in owners if isinstance(diagnosis["failures"][name], list)]
+        if not owners:
+            return 1
     if not os.environ.get("T3_WEBHOOK_URL") or not os.environ.get("T3_SIGNING_KEY"):
         raise ValueError("Configure the signed KeylessPro repair webhook in the polestar-fork-repair environment")
     heads = diagnosis["heads"]
-    batches = [[name] for name in diagnosis["owners"]] or [[]]
+    batches = [[name] for name in owners] or [[]]
+    pending = {}
     for owners in batches:
         key = {"upstream": data["upstream"], "owners": owners,
                "heads": {name: heads[name] for name in owners} if owners else heads,
                "fork": None if owners else data["fork"]}
         repair_id = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+        marker = f"refs/tags/polestar-sync-blocked/{repair_id}"
+        if git("ls-remote", "--tags", "origin", marker):
+            summary(f"The unresolved failure for {', '.join(owners) or 'the combined branch'} was already reported.")
+            continue
+        pending[marker] = owners
         payload = {"protocol": "polestar-fork-repair-v1", "repository": FORK, "repair_id": repair_id,
                    "upstream": data["upstream"], "fork": data["fork"], "heads": heads, "owners": owners,
                    "run_id": os.environ["GITHUB_RUN_ID"]}
@@ -279,15 +295,19 @@ def resolve(data, diagnosis):
         except urllib.error.URLError:
             raise ValueError("T3 Connect could not be reached") from None
         summary(f"T3 delivery `{delivery}` for {', '.join(owners) or 'the combined failure'}.")
+    if not pending:
+        return 0
     deadline = time.monotonic() + 7200
-    watched = diagnosis["owners"] or list(BRANCHES)
+    watched = {name for owners in pending.values() for name in owners} or set(BRANCHES)
     while time.monotonic() < deadline:
         live = dict(line.split()[::-1] for line in git("ls-remote", "origin", *(f"refs/heads/{name}" for name in watched)).splitlines())
         if any(live.get(f"refs/heads/{name}") != heads[name] for name in watched):
-            github("-X", "POST", f"repos/{FORK}/actions/workflows/fork-sync.yml/dispatches", "-f", "ref=fork")
+            github("-X", "POST", f"repos/{FORK}/actions/workflows/fork-sync.yml/dispatches",
+                   "-f", "ref=fork", "-f", f"inputs[upstream_sha]={data['upstream']}")
             summary("A relevant head changed. A new integration run will verify the updated commit.")
             return 0
         time.sleep(20)
+    git("push", "--atomic", "origin", *(f"{data['fork']}:{marker}" for marker in pending))
     summary("The repair window expired. Check the KeylessPro repair thread for its outcome.")
     return 1
 
