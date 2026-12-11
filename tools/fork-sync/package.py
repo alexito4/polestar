@@ -29,7 +29,8 @@ def releases():
 
 
 def discover(upstream, passing):
-    git("fetch", "--no-tags", "origin", passing)
+    if passing:
+        git("fetch", "--no-tags", "origin", passing)
     available = sorted(releases())
     if not available:
         raise ValueError("No official upstream addon releases with a ZIP and SHA256SUMS")
@@ -41,9 +42,7 @@ def discover(upstream, passing):
         if git("ls-remote", "--tags", "origin", f"refs/tags/polestar-windows-{tag}"):
             continue
         git("fetch", "--no-tags", f"https://github.com/{UPSTREAM}.git", f"refs/tags/{tag}:refs/tags/{tag}")
-        if not ancestor(sha(f"refs/tags/{tag}"), passing):
-            summary(f"Official release `{tag}` is pending until it reaches the passing fork.")
-            return
+        stock = sha(f"refs/tags/{tag}")
         marker = f"polestar-windows-source-{tag}"
         ref = f"refs/tags/{marker}"
         if git("ls-remote", "--tags", "origin", ref):
@@ -51,6 +50,11 @@ def discover(upstream, passing):
             metadata = json.loads(git("for-each-ref", "--format=%(contents:subject)", ref))
             upstream = metadata["upstream"]
             passing = sha(ref)
+            if not (ancestor(stock, passing) and ancestor(upstream, passing)):
+                raise ValueError(f"Recorded source for {tag} does not contain its pinned release and upstream base")
+        elif not passing or not ancestor(stock, passing):
+            summary(f"Official release `{tag}` is pending until it reaches a passing fork commit.")
+            return
         else:
             git(*GIT_AUTHOR, "tag", "--annotate", "--message", json.dumps({"upstream": upstream}), marker, passing)
             git("push", "origin", f"{ref}:{ref}")

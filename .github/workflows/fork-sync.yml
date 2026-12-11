@@ -172,7 +172,7 @@ jobs:
 
   release-source:
     needs: [plan, publish]
-    if: '!cancelled() && needs.publish.outputs.passing != '''''
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     permissions:
