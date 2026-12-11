@@ -919,7 +919,7 @@ fn installs_option_cards_the_d_pad_reaches_them_a_picks_one_y_puts_the_default_b
 }
 
 // Make room in your quest log with a log of thirty quests (UI/QuestRoom.lua): its rows scroll inside the window,
-// and the d-pad walking down them to the last row's Abandon scrolls the list so the focus stays in sight.
+// and the d-pad walking down them to the last row scrolls the list so the focus stays in sight.
 #[test]
 fn make_room_with_a_full_log_the_d_pad_reaches_the_last_row_and_the_list_scrolls_to_keep_it_in_sight() {
 	let out = run(r#"
@@ -930,7 +930,7 @@ fn make_room_with_a_full_log_the_d_pad_reaches_the_last_row_and_the_list_scrolls
 		UI.ShowQuestRoom()
 		stub.advance(0.3)
 		local F = PolestarQuestRoom
-		local last = F.rows[30].Abandon
+		local last = F.rows[30].Check
 		local reached = false
 		for _ = 1, 60 do
 			if G.Focused(F) == last then reached = true break end
@@ -942,4 +942,70 @@ fn make_room_with_a_full_log_the_d_pad_reaches_the_last_row_and_the_list_scrolls
 		emit({ reached = reached, scrolled = cur > 0, inSight = a >= cur and z <= cur + view })
 	"#);
 	assert_eq!(out[0], json!({ "reached": true, "scrolled": true, "inSight": true }));
+}
+
+#[test]
+fn the_quest_room_switch_and_a_grey_quests_guide_button_respond_to_the_gamepad() {
+	let out = run(r#"
+		Polestar.RoutePlan.Unneeded = function() return {} end
+		Polestar.RoutePlan.Carried = function() return { { quest = 9005, title = "Quest", grey = true } } end
+		-- A known recipient: the row's Guide me shows only then.
+		Polestar.RoutePlan.Ender = function() return { name = "Marshal McBride", zone = "Elwynn Forest" } end
+		local selected
+		UI.GuideCarried = function(quest) selected = quest; return "lookup/carried/" .. quest end
+		UI.ShowQuestRoom()
+		stub.advance(0.3)
+		local F = PolestarQuestRoom
+		local function seek(button, direction)
+			for _ = 1, 10 do
+				if button and G.Focused(F) == button then return true end
+				stub.press(direction)
+			end
+			return false
+		end
+		local switch = seek(F.Switch, "PADDDOWN")
+		if switch then stub.press("PAD1") end
+		local carried = F.psMode == "carried"
+		local guide = carried and seek(rawget(F.rows[1], "GuideMe"), "PADDUP")
+		if guide then stub.press("PAD1") end
+		emit({ switch = switch, carried = carried, guide = guide, quest = selected or false, hidden = not F:IsShown() })
+	"#);
+	assert_eq!(out[0], json!({ "switch": true, "carried": true, "guide": true, "quest": 9005, "hidden": true }));
+}
+
+#[test]
+fn binding_rows_capture_mouse_wheel_and_extra_mouse_buttons() {
+	let out = run(r#"
+		UI.ShowOptions("gamepad")
+		UI.Options.Select("gamepad", "Key bindings")
+		local row = UI.Options.Controls("gamepad", "Key bindings")["Target quest mob"]
+		row:Click()
+		stub.RunScript(PolestarPadCapture, "OnMouseWheel", -1)
+		local wheelDown = GetBindingKey("CLICK PolestarTargetButton:LeftButton") or false
+		row:Click()
+		stub.keys.shift = true
+		stub.RunScript(PolestarPadCapture, "OnMouseWheel", 1)
+		stub.keys.shift = false
+		local shiftWheelUp = GetBindingKey("CLICK PolestarTargetButton:LeftButton") or false
+		row:Click()
+		stub.RunScript(PolestarPadCapture, "OnMouseDown", "MiddleButton")
+		local middle = GetBindingKey("CLICK PolestarTargetButton:LeftButton") or false
+		row:Click()
+		stub.RunScript(PolestarPadCapture, "OnMouseDown", "Button4")
+		local btn4 = GetBindingKey("CLICK PolestarTargetButton:LeftButton") or false
+		row:Click()
+		stub.RunScript(PolestarPadCapture, "OnMouseDown", "LeftButton")
+		local stillAfterLeft = G.IsCapturing()
+		stub.RunScript(PolestarPadCapture, "OnMouseDown", "RightButton")
+		local afterRight = G.IsCapturing()
+		emit({
+			wheelDown = wheelDown,
+			shiftWheelUp = shiftWheelUp,
+			middle = middle,
+			btn4 = btn4,
+			stillAfterLeft = stillAfterLeft,
+			afterRight = afterRight,
+		})
+	"#);
+	assert_eq!(out[0], json!({ "wheelDown": "MOUSEWHEELDOWN", "shiftWheelUp": "SHIFT-MOUSEWHEELUP", "middle": "BUTTON3", "btn4": "BUTTON4", "stillAfterLeft": true, "afterRight": false }));
 }

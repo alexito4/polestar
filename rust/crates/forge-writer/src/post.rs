@@ -90,12 +90,12 @@ pub fn no_empty_steps(out: Vec<String>) -> Vec<String> {
 /// with no `only` or `when`, not `optional`): it goes, and a step it leaves with no goal with it (Rev15
 /// R3: v1's Red Leather Bandana collect in Westfall's Moonbrook step after the route handed in 153 at
 /// Sentinel Hill). An accept of the quest again opens it again.
-pub fn work_after_turnin(files: &mut [String]) {
+pub fn work_after_turnin(files: &mut [String], keep: &FxHashSet<(usize, usize)>) {
 	let turnin_re = re!(r"^\s+turnin\s+(\d+)\b");
 	let accept_re = re!(r"^\s+accept\s+(\d+)\b");
 	let work_re = re!(r"^\s+(collect|kill|interact)\s.*\bquest\s+(\d+)\b");
 	let mut done: FxHashSet<u32> = FxHashSet::default();
-	for f in files.iter_mut() {
+	for (file, f) in files.iter_mut().enumerate() {
 		let lines: Vec<String> = f.split('\n').map(str::to_string).collect();
 		let mut out: Vec<String> = Vec::with_capacity(lines.len());
 		let mut gated = false;
@@ -109,7 +109,7 @@ pub fn work_after_turnin(files: &mut [String]) {
 				done.remove(&q);
 			}
 			if let Some(q) = work_re.captures(code).and_then(|m| m[2].parse::<u32>().ok()) {
-				if done.contains(&q) && !re!(r"\boptional\b").is_match(code) {
+				if done.contains(&q) && !keep.contains(&(file, i + 1)) && !re!(r"\boptional\b").is_match(code) {
 					changed = true;
 					continue;
 				}
@@ -287,6 +287,10 @@ pub fn tag_quest_collects(files: &mut [String], data: &Data, in_route: &FxHashSe
 				}
 				let Some(m) = re.captures(l).filter(|_| !crate::re!(r"\bquest\s+\d").is_match(split_comment(l).0)) else { return l.to_string() };
 				let Some(&[q]) = m[2].parse::<u32>().ok().and_then(|id| by_item.get(&id)).map(Vec::as_slice).filter(|v| taken.contains(&v[0])) else { return l.to_string() };
+				let Some(goal) = forge_guide::parse::parse_goal_line(l) else { return l.to_string() };
+				if ["anywhere", "nearest", "gather"].iter().any(|flag| goal.get(flag).truthy()) {
+					return l.to_string();
+				}
 				changed = true;
 				let code = trim_end(&m[1]);
 				let (code, opt) = match code.strip_suffix(" optional") {
@@ -1744,7 +1748,10 @@ pub fn no_riding(files: &mut [String], sources: &[&str]) {
 /// do the goals of a step only the player who chose the group way follows (`when group`, as
 /// engine::ask_group writes them): a step of optional goals only is done at once, so that player got
 /// no arrow, and the pack check refuses it (Zephras Isle's Vulgara, 93318, and Hillsbrad's Elixir of
-/// Agony, 517, in every start's tree of the 0.4.0 round).
+/// Agony, 517, in every start's tree of the 0.4.0 round). So do the goals of a quest a step's
+/// `when onquest`/`when complete` names: only a player with that quest follows the step (the OOX
+/// robots' `when onquest 351,648`: written optional, the robot's step was passed by the player who
+/// had the beacon's quest).
 pub fn optional_by_fixes(files: &mut [String], optional: &FxHashSet<u32>) {
 	if optional.is_empty() {
 		return;
@@ -1752,16 +1759,20 @@ pub fn optional_by_fixes(files: &mut [String], optional: &FxHashSet<u32>) {
 	for f in files.iter_mut() {
 		let mut changed = false;
 		let mut grouped = false;
+		let mut held: FxHashSet<u32> = FxHashSet::default();
 		let out: Vec<String> = f
 			.split('\n')
 			.map(|l| {
 				let (code, rest) = split_comment(l);
 				if is_step(code) {
 					grouped = false;
+					held.clear();
 				} else if re!(r"^\s+when\s+group\b").is_match(code) {
 					grouped = true;
+				} else if let Some(m) = re!(r"^\s+when\s+(?:onquest|complete)\s+([\d,]+)\s*$").captures(code) {
+					held.extend(m[1].split(',').filter_map(|q| q.parse::<u32>().ok()));
 				}
-				if grouped || !is_goal(code) || head_ws(code) == Some("turnin") || re!(r"\boptional\b").is_match(code) || !quest_of(code).is_some_and(|q| optional.contains(&q)) {
+				if grouped || !is_goal(code) || head_ws(code) == Some("turnin") || re!(r"\boptional\b").is_match(code) || !quest_of(code).is_some_and(|q| optional.contains(&q) && !held.contains(&q)) {
 					return l.to_string();
 				}
 				changed = true;
@@ -3816,7 +3827,7 @@ mod tests {
 		let mut f =
 			vec!["guide g\n\nstep Defias\n  collect 829 quest 153\n\nstep Hill\n  turnin 153\n\nstep Moonbrook\n  collect 829 quest 153\n  kill 590 quest 13\n\nstep Farm\n  collect 829 quest 153\n"
 				.to_string()];
-		work_after_turnin(&mut f);
+		work_after_turnin(&mut f, &FxHashSet::default());
 		assert_eq!(f[0].matches("collect 829").count(), 1, "{}", f[0]);
 		assert!(f[0].contains("kill 590 quest 13") && !f[0].contains("step Farm"), "{}", f[0]);
 	}
@@ -4276,6 +4287,19 @@ mod tests {
 	}
 
 	#[test]
+	fn explicit_bag_counts_stay_unbound_after_a_matching_accept() {
+		let q: crate::input::Quest = serde_json::from_value(serde_json::json!({ "objectives": [{ "type": "item", "id": 4338 }] })).unwrap();
+		let mut data = Data::default();
+		data.quests.insert(96081, q);
+		let route = [96081].into_iter().collect();
+		let guide = "step Camp\n  accept 96081\n  collect 4338 x20 anywhere -- Mageweave Cloth\n  collect 4338 x20 nearest\n  collect 4338 x20 gather\n\tcollect 4338 GaThEr\tx20";
+		let mut files = vec![guide.to_string(), "  collect 4338 \"gather\" x20 optional -- nearest\n  collect 4338 x20 only anywhere".to_string()];
+		tag_quest_collects(&mut files, &data, &route);
+		assert_eq!(files[0], guide);
+		assert_eq!(files[1], "  collect 4338 \"gather\" x20 quest 96081 optional -- nearest\n  collect 4338 x20 only anywhere quest 96081");
+	}
+
+	#[test]
 	fn hand_ins_go_before_a_level_gate_for_class_accepts() {
 		// c14 Razor Hill (c14 review A1): `level 10 only Warrior`, the class accepts, then Gar'Thok's and
 		// Cook Torka's hand-ins, whose experience is what reaches 10. The hand-ins first.
@@ -4706,6 +4730,19 @@ mod tests {
 		assert!(files[0].contains("when group 93318\n  accept 93318                                -- The bounty board\n"), "{}", files[0]);
 		assert!(files[0].contains("  collect 257942 quest 93318.1                -- Vulgara's Head\n"), "{}", files[0]);
 		assert!(files[0].ends_with("step Solo\n  collect 1 quest 93318.1 optional"), "a step for everyone still takes it optional: {}", files[0]);
+	}
+
+	#[test]
+	fn a_step_held_for_a_player_on_the_optional_quest_keeps_its_goals_required() {
+		// The OOX robots: the beacon's quest (351, optional in the route fixes) is taken only with the rare
+		// drop, and the robot's step `when onquest 351,648` is that player's alone. Written optional, its goals
+		// never held the step, so it was done at once and the player was never led to the robot.
+		let mut files =
+			vec!["guide a\n\nstep Beacon\n  accept 351 optional\n\nstep OOX-17/TN\n  when onquest 351,648\n  turnin 351\n  accept 648\n  complete 648\n\nstep Later\n  accept 648".to_string()];
+		let optional: FxHashSet<u32> = [351, 648].into_iter().collect();
+		optional_by_fixes(&mut files, &optional);
+		assert!(files[0].contains("when onquest 351,648\n  turnin 351\n  accept 648\n  complete 648\n"), "{}", files[0]);
+		assert!(files[0].ends_with("step Later\n  accept 648 optional"), "a step for everyone still takes it optional: {}", files[0]);
 	}
 
 	#[test]

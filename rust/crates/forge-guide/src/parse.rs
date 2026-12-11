@@ -72,7 +72,7 @@ pub const KEEP_KINDS: [&str; 5] = ["door", "instance", "boarding", "phasing", "s
 
 // COMMON = text optional only group either (`either`: one of a set in its step); COORDS = at map r frame (`frame` = the `era` / `live` modifiers).
 /// The modifiers each verb takes, in the JS object's order (VERBS is the verbs in this order).
-pub const MODS: [(&str, &[&str]); 37] = [
+pub const MODS: [(&str, &[&str]); 38] = [
 	("accept", &["text", "optional", "only", "group", "either", "at", "map", "r", "frame", "npc", "object", "item", "lvl"]),
 	// `reward`/`choose`/`xp`/`money`: what the turn-in pays, shown on the goal.
 	// `direct`: handed in straight from the NPC's window, with no accept.
@@ -122,6 +122,9 @@ pub const MODS: [(&str, &[&str]); 37] = [
 	("learn", &["text", "optional", "only", "group", "either", "at", "map", "r", "frame", "npc", "item", "nearest"]),
 	// `spec <spellId>`: a profession specialisation the player picks (a row of the guide window); `npc`: who starts it.
 	("spec", &["text", "optional", "only", "either", "at", "map", "r", "frame", "npc"]),
+	// `way <key> "<Label>" [item <id>]`: one way of the guide's choice the player picks (a row of the guide window,
+	// kept per character and guide; `when way <key>` gates that way's steps); `item`: the row's icon.
+	("way", &["text", "only", "either", "item"]),
 	// `cast <spellId> ["Name"]`: the player casts that spell while the goal is open.
 	("cast", &["text", "optional", "only", "group", "either", "at", "map", "r", "frame"]),
 	("craft", &["text", "optional", "only", "group", "either", "at", "map", "r", "frame", "count", "until"]),
@@ -134,9 +137,9 @@ pub const MODS: [(&str, &[&str]); 37] = [
 	("wait", &["text", "optional", "only"]),
 ];
 /// Object.keys(MODS).
-pub const VERBS: [&str; 37] = [
+pub const VERBS: [&str; 38] = [
 	"accept", "turnin", "complete", "abandon", "destroy", "deposit", "equip", "kill", "collect", "goto", "talk", "interact", "use", "sethome", "hearth", "die", "getfp", "fly", "enter", "train",
-	"buy", "auction", "vendor", "level", "money", "task", "note", "skill", "learn", "spec", "cast", "craft", "buff", "rep", "explore", "achieve", "wait",
+	"buy", "auction", "vendor", "level", "money", "task", "note", "skill", "learn", "spec", "way", "cast", "craft", "buff", "rep", "explore", "achieve", "wait",
 ];
 
 /// `MODS[verb]` (own properties only).
@@ -1440,6 +1443,14 @@ fn parse_positional(verb: &str, goal: &V, toks: &[Tok], line: &[u16], lex: &Lex,
 			}
 			Some(i)
 		}
+		"way" => {
+			let Some(tt) = t.filter(|tt| !tt.quoted) else { fail!("`way` needs a key and a label: way <key> \"<Label>\"") };
+			if !crate::when::is_way(&tt.text) {
+				fail!(format!("malformed way \"{}\" (lower-case letters, digits and -, a letter first)", tt.text));
+			}
+			goal.set("way", tt.text.as_str());
+			Some(i + 1)
+		}
 		"rep" => {
 			let usage = "`rep` needs a faction and a standing: rep <Faction> <Standing> or rep <factionId> <Standing>";
 			let Some(tt) = t else { fail!(usage) };
@@ -1491,6 +1502,18 @@ fn parse_positional(verb: &str, goal: &V, toks: &[Tok], line: &[u16], lex: &Lex,
 		}
 		_ => Some(i),
 	}
+}
+
+/// Parse a standalone goal without its step or zone context.
+pub fn parse_goal_line(text: &str) -> Option<V> {
+	let line: Vec<u16> = text.encode_utf16().collect();
+	let lex = lex_units(&line);
+	let verb = lex.tokens.first().filter(|t| !t.quoted)?.text.to_lowercase();
+	mods(&verb)?;
+	if lex.error.is_some() || lex.tokens.iter().any(|t| t.quoted && js_trim(&t.text).is_empty()) {
+		return None;
+	}
+	parse_goal(&verb, &line, &lex, 1.0, &mut Cx { file: "", diag: &mut Diagnostics::new() })
 }
 
 fn parse_goal(verb: &str, line: &[u16], lex: &Lex, ln: f64, cx: &mut Cx) -> Option<V> {
