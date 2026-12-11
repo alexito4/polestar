@@ -48,3 +48,56 @@ jobs:
           grep -Fx "tools/sync-proof/guide-title.mjs" <<< "$merge_output"
           echo "repair=true" >> "$GITHUB_OUTPUT"
           echo "Reproduced the intentional merge conflict at $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+  request-repair:
+    needs: verify
+    if: needs.verify.outputs.repair == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: 'polestar-sync-proof-20261211t183029'
+    permissions: {}
+    steps:
+      - name: Deliver and verify the signed KeylessPro repair request
+        env:
+          HOOK_URL: ${{ secrets.CANARY_T3_URL }}
+          HOOK_SIGNING_KEY: ${{ secrets.CANARY_T3_SIGNING_KEY }}
+          PROOF_ID: '20261211t183029'
+          UPSTREAM_REF: 'polestar-proof/20261211t183029-upstream'
+          UPSTREAM_SHA: '9f42f53a2650c3ac835b0b301a342b90bb0c3b84'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$HOOK_URL" && test -n "$HOOK_SIGNING_KEY"
+          payload="$RUNNER_TEMP/repair.json"
+          jq -cn \
+            --arg proof "$PROOF_ID" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg ref "$GITHUB_REF_NAME" \
+            --arg sha "$GITHUB_SHA" \
+            --arg upstream_ref "$UPSTREAM_REF" \
+            --arg upstream_sha "$UPSTREAM_SHA" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            '{proof:$proof,repair_id:($proof+":"+$sha),repository:$repository,ref:$ref,sha:$sha,upstream_ref:$upstream_ref,upstream_sha:$upstream_sha,run_id:$run_id}' > "$payload"
+          signature=$(node --input-type=module -e '
+            import {createHmac} from "node:crypto";
+            import {readFileSync} from "node:fs";
+            const mac = createHmac("sha256", process.env.HOOK_SIGNING_KEY);
+            process.stdout.write(mac.update(readFileSync(process.argv[1])).digest("hex"));
+          ' "$payload")
+          echo "::add-mask::$signature"
+          send() {
+            curl --silent --show-error --max-time 25 --output "$RUNNER_TEMP/response" \
+              --dump-header "$RUNNER_TEMP/headers" --write-out "%{http_code}" \
+              --header "Content-Type: application/json" \
+              --header "X-Hub-Signature-256: sha256=$1" \
+              --data-binary "@$payload" "$HOOK_URL"
+          }
+          bad_status=$(send "$(printf "%064d" 0)")
+          echo "Invalid signature HTTP status: $bad_status"
+          test "$bad_status" = 401
+          valid_status=$(send "$signature")
+          echo "Valid signature HTTP status: $valid_status"
+          test "$valid_status" = 202
+          outcome=$(awk 'tolower($1)=="x-t3-hook-outcome:" {gsub("\r","",$2); print $2}' "$RUNNER_TEMP/headers")
+          echo "T3 delivery outcome: ${outcome:-unavailable}"
+          delivery=$(jq -er ".deliveryId | select(type == \"string\" and length > 0)" "$RUNNER_TEMP/response")
+          echo "T3 delivery: $delivery" >> "$GITHUB_STEP_SUMMARY"
