@@ -1212,6 +1212,97 @@ function Dungeons.HandIn(key)
 	return gid
 end
 
+-- A Dungeon Guide keeps one Lookup id for preparation and turn-ins. The
+-- instance tracker already takes over the guide window while inside.
+local RUN_KIND = "dungeonrun"
+
+function Dungeons.GuideEnabled()
+	return Dungeons.IsEnabled() and ns.Get("dungeons.guide")
+end
+
+function Dungeons.DungeonGuideKey(g)
+	local lk = g and g.lookup
+	return lk and lk.kind == RUN_KIND and lk.id or nil
+end
+
+local function handinPhases()
+	local cs = ns.CharState()
+	if type(cs.dungeonGuideHandins) ~= "table" then cs.dungeonGuideHandins = {} end
+	return cs.dungeonGuideHandins
+end
+
+local function buildDungeonGuide(key, option)
+	local handin = option == true
+	if not Dungeons.GuideEnabled() then return nil, "off" end
+	local ok, why = Dungeons.Load()
+	if not ok then return nil, why end
+	local d = Dungeons.Get(key)
+	if not d then return nil, "unknown" end
+	local def
+	if handin or handinPhases()[key] then
+		def, why = Dungeons.HandinGuide(key)
+		if not def and why == "nothing" and not handin then
+			local text = Dungeons.HandinText(Dungeons.HandinPlan(key))
+			def = { kind = "handin", dungeon = key, steps = { { goals = { { t = "note", text = text } } } } }
+		end
+	else
+		def, why = Dungeons.PickupGuide(key, true)
+	end
+	if def then def.title = d.name end
+	return def, why
+end
+
+function Dungeons.DungeonGuideTab(key)
+	if not Dungeons.GuideEnabled() then return nil end
+	local id = LK().GuideId(RUN_KIND, key)
+	for i, tab in ipairs(ns.Engine.GetTabs()) do
+		if tab.guideId == id then return i, id end
+	end
+end
+
+function Dungeons.OpenDungeonGuide(key)
+	if not Dungeons.GuideEnabled() then return nil, "off" end
+	if type(key) ~= "string" then return nil, "unknown" end
+	local index, id = Dungeons.DungeonGuideTab(key)
+	if index then
+		ns.Engine.SelectTab(index)
+		return id
+	end
+	local phases = handinPhases()
+	local previous = phases[key]
+	phases[key] = nil
+	local gid, why = LK().Guide(RUN_KIND, key)
+	if not gid then phases[key] = previous end
+	return gid, why
+end
+
+function Dungeons.DungeonGuideHandIn(key)
+	local E, Lk = ns.Engine, LK()
+	local index = Dungeons.DungeonGuideTab(key)
+	if not index then return nil, "noguide" end
+	local def, why = Lk.BuildGuide(RUN_KIND, key, true)
+	if not def then return nil, why end
+	if not ns.RegisterGuide(def) then return nil, "noguide" end
+	handinPhases()[key] = true
+	E.ReloadTab(def.id)
+	E.SelectTab(index)
+	return def.id
+end
+
+ns.On("SETTING_CHANGED", function(path)
+	if path ~= "" and path ~= "dungeons" and path ~= "dungeons.enabled" and path ~= "dungeons.guide" then return end
+	if not ns.IsLoggedIn() then return end
+	if not Dungeons.GuideEnabled() then
+		local E = ns.Engine
+		local tabs = E.GetTabs()
+		for i = #tabs, 1, -1 do
+			local t = tabs[i]
+			if select(1, LK().ParseGuideId(t.guideId)) == RUN_KIND then E.CloseTab(i, true) end
+		end
+	end
+	ns.Fire("GUIDES_REGISTERED")
+end)
+
 -- keys (a list, the hub's order) -> guideId | nil, reason: several dungeons' hand-in trip, built, registered and
 -- opened in a new tab, in the place of their pick-up guide (Dungeons.PickUpAll's) when that one is open; one key is
 -- that dungeon's own hand-in guide (Dungeons.HandIn).
@@ -1251,6 +1342,8 @@ local function openKey()
 	local E = ns.Engine
 	local g = E and E.GetGuide and E.GetGuide()
 	local id = g and g.id
+	local run = g and g.kind == "handin" and Dungeons.DungeonGuideKey(g)
+	if run then return RUN_KIND, run, g end
 	if type(id) ~= "string" then return nil end
 	local one = id:match("^lookup/" .. KIND .. "/(.+)$")
 	if one then return KIND, one, g end
@@ -1281,7 +1374,7 @@ local function keepUp()
 	-- Several dungeons' trip: stale when any of them is.
 	for _, key in ipairs(kind == MULTI and Dungeons.PickupKeys(id) or { id }) do
 		if Dungeons.HandinStale(key, guide) then
-			LK().Guide(kind, id)
+			if kind == RUN_KIND then Dungeons.DungeonGuideHandIn(key) else LK().Guide(kind, id) end
 			return
 		end
 	end
@@ -1297,6 +1390,7 @@ ns.On("GUIDE_CHANGED", soon)
 
 -- The handin kind builds only while Dungeons is on.
 if ns.Lookup and ns.Lookup.RegisterPlanner then
+	ns.Lookup.RegisterPlanner(RUN_KIND, buildDungeonGuide)
 	ns.Lookup.RegisterPlanner(KIND, function(key)
 		if not Dungeons.IsEnabled() then return nil, "off" end
 		local ok, reason = Dungeons.Load()
