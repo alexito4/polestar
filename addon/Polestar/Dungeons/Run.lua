@@ -408,6 +408,7 @@ ns.On("GUIDE_PLACED", function(guideId)
 	if type(s) ~= "table" or not s.key or s.gone then return end
 	local Lk = ns.Lookup
 	if Lk and Lk.GuideId and guideId == Lk.GuideId("pickup", s.key) then return end
+	if Dungeons.DungeonGuideKey(ns.Guides.Get(guideId)) == s.key then return end
 	s.gone = true
 	backInChanged()
 end)

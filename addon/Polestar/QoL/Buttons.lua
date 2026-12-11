@@ -1231,7 +1231,7 @@ end
 
 -- Hover (border, skin, opacity, tooltip), drag and press handling shared by
 -- the buttons and the target list's rows and mark.
-local function wire(b, onEnter)
+local function wire(b, onEnter, ownTip)
 	b:SetScript("OnEnter", function(self)
 		self.psHover = true
 		-- The game's Quick Keybind Mode takes the hover (QoL/QuickBind.lua).
@@ -1240,7 +1240,9 @@ local function wire(b, onEnter)
 		if self.psKind then skinHook(self) end
 		applyAlpha(self)
 		hoverStart(self)
-		if GameTooltip and onEnter then
+		if ownTip then
+			onEnter(self)
+		elseif GameTooltip and onEnter then
 			-- Docked, the row's names sit to the right: the tooltip opens below
 			-- the row instead. The target list hangs there: its rows and its
 			-- mark keep theirs (beside the list the row has no name).
@@ -1261,7 +1263,8 @@ local function wire(b, onEnter)
 		if self.psKind then skinHook(self) end
 		applyAlpha(self)
 		hoverEnd(self)
-		if GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
+		if ownTip then ns.Widgets.HideTooltip(self)
+		elseif GameTooltip and GameTooltip:GetOwner() == self then GameTooltip:Hide() end
 	end)
 	b:HookScript("OnMouseDown", onPress)
 	b:SetScript("OnDragStart", onDragStart)
@@ -1573,7 +1576,7 @@ function Buttons.ChooseQuestItem(view, raw)
 	local E = ns.Engine
 	local here = E and E.GetWhileHere and E.GetWhileHere()
 	if not (here and here.quest) then return nil end
-	local rg = E.AlongGoal and E.AlongGoal(here.step, here.index)
+	local rg = here.hereGoal or (E.AlongGoal and E.AlongGoal(here.step, here.index))
 	local item = here.t == "use" and (here.item or (rg and rg.item)) or nil
 	if item and Client.ItemCount(item) > 0 then return item end
 	item = logItem(here.quest)
@@ -1683,7 +1686,7 @@ end
 -- target list asks for more).
 
 local function newGoal(verb, s, g)
-	TL.progress, TL.item = nil, nil
+	TL.progress, TL.item, TL.dropGoal = nil, nil, nil
 	goalCount = goalCount + 1
 	goalNames[goalCount] = wipe(goalNames[goalCount] or {})
 	goalIds[goalCount] = wipe(goalIds[goalCount] or {})
@@ -1706,15 +1709,20 @@ local function addName(n, id, special, chance, side)
 	local info = TL.info[n]
 	if not info then
 		-- step, goal: the goal that named it first (Buttons.AimedGoal).
-		TL.info[n] = { npc = id, item = TL.item, chance = chance, progress = TL.progress, step = goalStep[goalCount], goal = goalIndex[goalCount] }
+		TL.info[n] = { npc = id, item = TL.item, chance = chance, progress = TL.progress, dropGoal = TL.dropGoal, step = goalStep[goalCount], goal = goalIndex[goalCount] }
 		return
 	end
 	-- A later source of the same mob fills in what the first one lacked: a
 	-- kill target that also drops the step's item shows the item.
 	if not info.npc then info.npc = id end
 	if not info.progress then info.progress = TL.progress end
-	if not info.item and TL.item then info.item, info.chance = TL.item, chance
-	elseif not info.chance and info.item == TL.item then info.chance = chance end
+	if not info.item and TL.item then
+		info.item, info.chance = TL.item, chance
+		info.dropGoal = TL.dropGoal
+	elseif info.item == TL.item then
+		if not info.chance then info.chance = chance end
+		if not info.dropGoal then info.dropGoal = TL.dropGoal end
+	end
 end
 
 -- A collect's dominant source (`fromId`) with its rank (`fromRank`: 1 elite,
@@ -1882,6 +1890,13 @@ local function addGoalNames(gv, rg, qdb)
 	end
 	-- The item a row shows, in the client's language where Polestar.Names has it.
 	TL.item = (N and N.Item and N.Item(gv.item or rg.item)) or gv.itemName or rg.itemName
+	local way = rg.gather or gv.gather
+	if TL.keep and QoL.On("targetDropStats") and not (type(way) == "table" and way.skill) then
+		local quest, item = gv.quest or rg.quest, gv.item or rg.item
+		if type(quest) == "number" and type(item) == "number" then
+			TL.dropGoal = { quest = quest, item = item, line = rg.oi, progress = TL.progress }
+		end
+	end
 	-- The mobs the arrow leads to come first: the farm spot the engine
 	-- chose (`collect … nearest`), then the guide's own sources for this
 	-- point (`fromNpcs`). The item's droppers follow, and stand alone for
@@ -1920,7 +1935,6 @@ local function addGoalNames(gv, rg, qdb)
 		if #goalNames[goalCount] > before then return end
 	end
 	for i = 1, type(src) == "table" and #src or 0 do addSource(src[i], rg) end
-	local way = rg.gather or gv.gather
 	if qdb and not (type(way) == "table" and way.skill) then
 		-- With no sources of its own, the droppers near the player first
 		-- (TL.nearOrder); a goal with them keeps their order (#1616).
@@ -1974,7 +1988,7 @@ local function addHereGoals(qdb, skip)
 	for _, v in ipairs(E.GetWhileHereList()) do
 		if v ~= skip and (v.t == "kill" or v.t == "collect") and QoL.Open(v) then
 			newGoal(v.t, v.step, v.index)
-			addGoalNames(v, E.AlongGoal(v.step, v.index) or v, qdb)
+			addGoalNames(v, v.hereGoal or E.AlongGoal(v.step, v.index) or v, qdb)
 		end
 	end
 end
@@ -1987,7 +2001,7 @@ local function hereAimed()
 	local wp = E.GetWaypoint()
 	if type(wp) ~= "table" or wp.goalIndex == nil then return nil end
 	for _, v in ipairs(E.GetWhileHereList()) do
-		if v.step == wp.stepIndex and v.index == wp.goalIndex then
+		if v.step == wp.stepIndex and v.index == wp.goalIndex and v.hereGuide == wp.hereGuide then
 			return (v.t == "kill" or v.t == "collect" or NPC_VERBS[v.t]) and QoL.Open(v) and v or nil
 		end
 	end
@@ -2269,7 +2283,7 @@ function Buttons.TargetNames(view, raw, npcs, here, cap, info)
 	local aimed = here and E and E.AlongGoal and hereAimed()
 	local aimedNpc = aimed and NPC_VERBS[aimed.t]
 	if aimed then
-		local ra = E.AlongGoal(aimed.step, aimed.index) or aimed
+		local ra = aimed.hereGoal or E.AlongGoal(aimed.step, aimed.index) or aimed
 		newGoal(aimed.t, aimed.step, aimed.index)
 		if aimedNpc then
 			local N, id = ns.Names, aimed.npc or ra.npc
@@ -3096,6 +3110,7 @@ local applyTarget
 do
 	-- The list folded to one row (the Polestar mark's left-click), per character.
 	local function folded() return QoL.State().targetFolded and true or false end
+	local Drops = QoL.QuestDrops
 
 	-- Defined with the rows below; the faces repaint a folded row's text.
 	local paintText, paintCounts
@@ -3126,6 +3141,7 @@ do
 		local tone = look and select(2, Buttons.TargetLook(look[1], r.applied, look[2], look[3])) or "danger"
 		color(r.Name, tone)
 		color(r.Note, "textDim")
+		if r.Drop then color(r.Drop, r.psDropTone or "textDim") end
 		color(r.Mark, (r.closeUnit or r.psNear) and "success" or (tone == "success" and "textDim" or "danger"))
 		local p = r.info and r.info.progress
 		local cur, max = p and tonumber(p.cur), p and tonumber(p.max)
@@ -3577,6 +3593,15 @@ do
 	local function layout(r)
 		local st = r.psStyle or TL.STYLES.full
 		local face, mark, name, note, count = r.Face, r.Mark, r.Name, r.Note, r.Count
+		local rate, rateTone
+		if Drops and not st.tile and not r.all then rate, rateTone = Drops.Rate(r.info) end
+		r.psDropTone = rateTone
+		local drop = r.Drop
+		if rate or drop:IsShown() then
+			drop:SetText(rate or "")
+			drop:ClearAllPoints()
+			drop:Hide()
+		end
 		local noFace = st.noFace or false
 		face:SetShown(not noFace)
 		-- Into or out of names only: the faces again (the model, or none).
@@ -3635,6 +3660,23 @@ do
 			role(count, st.slim and "small" or "number")
 			count:SetText(r.applied and countText(r.info) or "")
 			count:SetPoint("RIGHT", r, "RIGHT", -gap, 0)
+			local bound = (count:GetText() or "") ~= "" and count or nil
+			if rate then
+				local countW, dropW = bound and count:GetStringWidth() or 0, drop:GetStringWidth()
+				local rightW = st.slim and (dropW + countW + gap) or math.max(countW, dropW)
+				if rightW + (noFace and 0 or st.FACE) + 3 * gap + 40 <= st.W then
+					drop:Show()
+					if st.slim then
+						drop:SetPoint("RIGHT", bound or r, bound and "LEFT" or "RIGHT", -gap, 0)
+						bound = drop
+					else
+						count:ClearAllPoints()
+						count:SetPoint("RIGHT", r, "RIGHT", -gap, 6)
+						drop:SetPoint("RIGHT", r, "RIGHT", -gap, -7)
+						if dropW > countW then bound = drop end
+					end
+				end
+			end
 			note:SetShown(not st.slim)
 			if noFace then
 				name:SetPoint("LEFT", r, "LEFT", gap, 0)
@@ -3643,9 +3685,8 @@ do
 			else
 				name:SetPoint("LEFT", face, "RIGHT", gap, 0)
 			end
-			local counted = (count:GetText() or "") ~= ""
-			name:SetPoint("RIGHT", counted and count or r, counted and "LEFT" or "RIGHT", -gap, 0)
-			note:SetPoint("RIGHT", counted and count or r, counted and "LEFT" or "RIGHT", -gap, 0)
+			name:SetPoint("RIGHT", bound or r, bound and "LEFT" or "RIGHT", -gap, 0)
+			note:SetPoint("RIGHT", bound or r, bound and "LEFT" or "RIGHT", -gap, 0)
 		end
 		r.Badge:ClearAllPoints()
 		r.Badge:SetPoint("TOPLEFT", count, "TOPLEFT", -2, 0)
@@ -3655,6 +3696,8 @@ do
 		local p = r.applied and r.info and r.info.progress
 		r.psLaidStyle, r.psLaidLevel, r.psLaidSide, r.psLaidUp = st, r:GetFrameLevel(), r.psSide, r.psUp
 		r.psLaidApplied, r.psLaidCur, r.psLaidMax, r.psLaidNote = r.applied, p and p.cur, p and p.max, note:GetText()
+		r.psLaidDrop = Drops and Drops.revision
+		r.psLaidDropChance = r.info and r.info.chance
 	end
 	TL.layout = layout
 	local paintCount = layout
@@ -3668,6 +3711,7 @@ do
 		return r.psLaidStyle == (r.psStyle or TL.STYLES.full) and r.psLaidLevel == r:GetFrameLevel()
 			and r.psLaidSide == r.psSide and r.psLaidUp == r.psUp and r.psLaidApplied == r.applied
 			and r.psLaidCur == (p and p.cur) and r.psLaidMax == (p and p.max) and r.psLaidNote == r.Note:GetText()
+			and r.psLaidDrop == (Drops and Drops.revision) and r.psLaidDropChance == (r.info and r.info.chance)
 	end
 
 	paintCounts = function()
@@ -3681,6 +3725,7 @@ do
 			if not laidSame(r) then paintCount(r) end
 		end
 	end
+	ns.On("QUEST_DROP_STATS_CHANGED", TL.paintCountsChanged)
 
 	-- The rows' names, macros and visibility from the target list (secure:
 	-- callers run it through QoL.Secure). Each row targets its own name, with
@@ -3812,20 +3857,32 @@ do
 		placeNow()
 	end
 
-	local function rowTooltip(r, tip)
-		tip:SetText(r.label or r.applied or "")
-		local info = r.info
+	local function rowTooltip(r)
+		local lines, info = {}, r.info
 		local note = rowNote(info, true)
 		local count = countText(info)
 		if note and count then note = L["%s · %s"]:format(note, count) end
-		if note or count then tip:AddLine(note or count, 1, 1, 1) end
-		-- A group row (#4842): the kinds its word stands for.
-		if r.group then tip:AddLine(L["Targets any of: %s"]:format(concat(r.tries, ", ")), 1, 1, 1, true) end
+		if note or count then lines[#lines + 1] = { note or count, 1, 1, 1 } end
+		if r.group then lines[#lines + 1] = { L["Targets any of: %s"]:format(concat(r.tries, ", ")), 1, 1, 1 } end
 		if r.all and #r.all > 1 then
-			tip:AddLine(L["Folded: targets the first of %d names that is close. Left-click the Polestar mark to show them all."]:format(#r.all), 1, 1, 1, true)
+			lines[#lines + 1] = { L["Folded: targets the first of %d names that is close. Left-click the Polestar mark to show them all."]:format(#r.all), 1, 1, 1 }
 		end
-		if Buttons.PingLine() then tip:AddLine(L["Right-click: target and ping for your group."], 1, 1, 1, true) end
-		tip:AddLine(TL.DK.hint("target"), 0.6, 0.6, 0.6)
+		if Buttons.PingLine() then lines[#lines + 1] = { L["Right-click: target and ping for your group."], 1, 1, 1 } end
+		lines[#lines + 1] = { TL.DK.hint("target"), 0.6, 0.6, 0.6 }
+		local W = ns.Widgets
+		local content = Drops and Drops.Tooltip(lines, info, r.all, r.infos)
+		if content then
+			-- A chart is part of the measured Polestar tooltip, outside the
+			-- game's shared tooltip and its inserted-frame layout.
+			if GameTooltip and GameTooltip:GetOwner() == r then GameTooltip:Hide() end
+			W.Tip(r, r.label or r.applied, lines, nil, { beside = true, content = content })
+		elseif GameTooltip then
+			GameTooltip:SetOwner(r, "ANCHOR_RIGHT")
+			GameTooltip:SetText(r.label or r.applied or "")
+			W.TooltipLines(GameTooltip, lines)
+			ns.Theme.TipDots(GameTooltip)
+			GameTooltip:Show()
+		end
 	end
 
 	-- A row's face: ground, the green wash and its flash, the crosshair, the
@@ -3926,6 +3983,11 @@ do
 		count:SetJustifyH("RIGHT")
 		count:SetPoint("RIGHT", r, "RIGHT", -6, 0)
 		r.Count = count
+		local drop = over:CreateFontString(nil, "OVERLAY")
+		font(drop, "small")
+		drop:SetJustifyH("RIGHT")
+		drop:Hide()
+		r.Drop = drop
 
 		local note = r:CreateFontString(nil, "OVERLAY")
 		font(note, "small")
@@ -4044,7 +4106,7 @@ do
 		r:Raise()
 		local T = Theme()
 		if T and T.OnChanged then T.OnChanged(function() if not (T.LiveHidden and T.LiveHidden(r)) then paintLook(r) end end) end
-		wire(r, rowTooltip)
+		wire(r, rowTooltip, true)
 		r:HookScript("PostClick", ns.Hook("click Buttons r PostClick", function(self, _, down)
 			if down or self.dragging then return end
 			-- A macro of both kinds: the mark of the kind it targeted. A press
@@ -4812,6 +4874,7 @@ local function refresh()
 	local parts = { simple() and "simple" or "list", mark }
 	for i = 1, #list do
 		local info = Buttons.TargetInfo(list[i])
+		local drop = info and info.dropGoal
 		-- Its verb, mark and id too: a name that turns from an NPC goal's into a
 		-- mob's (or an elite) takes the other mark, ping and colour.
 		parts[#parts + 1] = list[i] .. "\t" .. tostring(info and info.npc) .. "\t" .. tostring(TL.rowNote(info))
@@ -4819,6 +4882,7 @@ local function refresh()
 			-- And the names of its goal that took no row: its row tries them (#4126),
 			-- or targets them by their first word (TL.group, #4842).
 			.. "\t" .. concat(more[i], ",") .. "\t" .. tostring(TL.group[i])
+			.. (drop and ("\t" .. drop.quest .. ":" .. drop.item .. ":" .. tostring(drop.line)) or "")
 	end
 	local sig = concat(parts, "\n")
 	if sig ~= target.sig then
@@ -4849,14 +4913,15 @@ local function refresh()
 	end
 	-- Counts change with every kill and loot, and a drop chance can arrive
 	-- with the QuestDB after the rows: not in the signature (the count is
-	-- painted in combat too, the chance read by the tooltip).
+	-- painted in combat too, the chance read by the tooltip and drop-rate colour).
 	-- The list's own records: a row shares its name's record while it shows
 	-- this list (applyRows), and keeps an older one while a fight holds it on
 	-- an earlier step, so that one is left as it was.
 	for name, info in pairs(target.info) do
 		local fresh = Buttons.TargetInfo(name)
-		if fresh then info.progress, info.chance = fresh.progress, fresh.chance end
+		if fresh then info.progress, info.chance, info.dropGoal = fresh.progress, fresh.chance, fresh.dropGoal end
 	end
+	if QoL.QuestDrops then QoL.QuestDrops.SetTargets(not simple() and target.info or nil) end
 	TL.paintCountsChanged()
 	if QoL.UpdateTargetAccountMacro then QoL.UpdateTargetAccountMacro(view, raw) end
 

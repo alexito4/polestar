@@ -3059,7 +3059,7 @@ function Dungeons.VisitFirst(plan, key)
 	return nil
 end
 
-function Dungeons.PickupGuide(key)
+function Dungeons.PickupGuide(key, keepEntrance)
 	local plan, err = Dungeons.PickupPlan(key)
 	if not plan then return nil, err end
 	-- A quest the key's own steps take (Legends of Maraudon, done whole on the way to the Scepter of
@@ -3077,7 +3077,7 @@ function Dungeons.PickupGuide(key)
 	local outside = Dungeons.OutsideWork(plan)
 	local work = 0
 	for _, w in ipairs(outside) do if not w.chain then work = work + 1 end end
-	if #plan.take == 0 and #plan.fetch == 0 and work == 0 and #plan.skipped == 0 and #keys == 0 then return nil, "nothing" end
+	if not keepEntrance and #plan.take == 0 and #plan.fetch == 0 and work == 0 and #plan.skipped == 0 and #keys == 0 then return nil, "nothing" end
 	local d = plan.dungeon
 	-- A giver who offers a quest only after a first visit inside (Dungeons.VisitFirst): the guide goes in
 	-- once first, and the route is planned from the door.
@@ -3085,7 +3085,7 @@ function Dungeons.PickupGuide(key)
 	local visit = located(e) and Dungeons.VisitFirst(plan, key) or nil
 	local door = visit and { map = e.map, x = e.x, y = e.y, f = e.f == "e" and "e" or nil } or nil
 	local steps, pre = route(key, plan, outside, nil, door)
-	if #steps == 0 and #plan.skipped == 0 and #keys == 0 then return nil, "nothing" end
+	if not keepEntrance and #steps == 0 and #plan.skipped == 0 and #keys == 0 then return nil, "nothing" end
 	local last = { title = d.name, goals = {} }
 	-- The quests already in the log: one line in the step's note, not a row
 	-- each above the way in (#1591: four rows before "Enter Ragefire Chasm").
@@ -3338,6 +3338,8 @@ local function openKeys()
 	local E = ns.Engine
 	local g = E and E.GetGuide and E.GetGuide()
 	local id = g and g.id
+	local key = g and g.kind == "dungeon" and Dungeons.DungeonGuideKey(g)
+	if key then return { key } end
 	if type(id) ~= "string" then return nil end
 	local one = id:match("^lookup/" .. KIND .. "/(.+)$")
 	if one then return { one } end

@@ -83,6 +83,8 @@ const HOMES = {
 	'qol.hideErrors': ['qualityoflife', 'Game'],
 	'qol.hideQuestTracker': ['qualityoflife', 'Game'],
 	'nav.alerts': ['alerts', 'Transport alert'],
+	'lookup.farming': ['discovery', 'Lookup'],
+	'dungeons.guide': ['discovery', 'Lookup'],
 	'nav.alertBanner': ['alerts', 'Transport alert'],
 	'rares.alerts': ['discovery', 'Rares'],
 	'rares.combatAlerts': ['discovery'],
@@ -91,6 +93,7 @@ const HOMES = {
 	'qol.itemButton': ['questing', 'Buttons'],
 	'nav.castPrompt': ['questing'],
 	'qol.targetPlate': ['questing'],
+	'behavior.protectOpenGuideQuests': ['questing', 'Quest log'],
 	'maps.minimapButton': ['guidewindow', 'Show and hide'],
 	'ui.launcher': ['guidewindow', 'Show and hide'],
 	'nav.worldPins': ['map'],
@@ -309,12 +312,12 @@ test('pages and sections follow the player journey order', () => {
 	assert.deepEqual(out.tree.qol, ['qualityoflife']);
 	assert.equal(out.tree.look[0], 'guidewindow');
 	assert.deepEqual(out.tree.look, ['guidewindow', 'theme', 'arrow', 'mappins', 'routelines', 'buttons', 'alerts', 'trackers']);
-	assert.deepEqual(out.tree.setup, ['language', 'sounds', 'profiles', 'gamepad']);
+	assert.deepEqual(out.tree.setup, ['customizations', 'language', 'sounds', 'profiles', 'gamepad']);
 	assert.deepEqual(out.tree.addons, ['integrations', 'guidepacks', 'recorder']);
 	assert.deepEqual(out.tree.about, ['about', 'thanks']);
 	// By name: pr/settings-essentials puts an Essentials tab before them.
 	assert.deepEqual(out.questingTabs.filter((n) => n !== 'Essentials'), ['Quests', 'Rewards & gear', 'Buttons', 'Group']);
-	assert.ok(out.questsTabKeys <= 22, out.questsTabKeys);
+	assert.ok(out.questsTabKeys <= 23, `Questing has ${out.questsTabKeys} settings in Quests`);
 
 	assert.deepEqual(tabsOf(out, 'guide'), ['While you play', 'Automation', 'Arrow & routes']);
 	assert.deepEqual(sectionsOf(out, 'guide', 'While you play'), ['Dynamic Questing', 'Pause', 'Level pace']);
@@ -546,4 +549,60 @@ test('a dependency line: a parent that is on shows none; a grandparent that is o
 	assert.equal(soundKitLine({ 'rares.enabled': true, 'rares.alerts': false, 'rares.sound': true }), 'rares.alerts');
 	assert.equal(soundKitLine({ 'rares.enabled': true, 'rares.alerts': true, 'rares.sound': false }), 'rares.sound');
 	assert.equal(soundKitLine({ 'rares.enabled': false, 'rares.alerts': true, 'rares.sound': true }), 'rares.enabled');
+});
+
+test('Customizations renders the fork controls and changes the same values as their home rows', () => {
+	for (const layout of ['classic', 'grouped']) {
+		const out = runAddon({
+			stubs: ['stub_world.lua', 'stub_ui.lua'],
+			saved: { Polestar: `PolestarDB = { settings = {}, optionsLayout = "${layout}" }` },
+			addons: [{ name: 'Polestar', files: ALL }],
+			script: `Polestar.UI.LoadOptions()
+				uistub.install({ noNav = true })
+				stub.login()
+				local P, UI = Polestar, Polestar.UI
+				local O = UI.Options
+				P.Set("behavior.whileHere", true)
+				P.Set("qol.targetButton", true)
+				P.Set("qol.targetSimple", false)
+				UI.ShowOptions("customizations")
+				local function shown(key)
+					for c, row in pairs(O.view.cache) do
+						if (c.key or c.label) == key and row:IsShown() then return row end
+					end
+				end
+				local function click(key)
+					local row = assert(shown(key), "Expected a shown row for " .. key)
+					row:GetScript("OnClick")(row, "LeftButton")
+				end
+				local states = {}
+				for _, spec in ipairs({
+					{ "behavior.whileHereAllGuides", "guide", "While you play" },
+					{ "qol.targetDropStats", "questing", "Buttons" },
+					{ "behavior.protectOpenGuideQuests", "questing", "Quests" },
+					{ "lookup.farming", "discovery", "Lookup" },
+					{ "dungeons.guide", "discovery", "Lookup" },
+				}) do
+					local key, page, tab = unpack(spec)
+					local before = P.Get(key)
+					click(key)
+					local changed = P.Get(key)
+					O.Select(page, tab)
+					local home = shown(key)
+					local homeOn = assert(home, key).psOn
+					click(key)
+					O.Select("customizations")
+					states[#states + 1] = { before, changed, homeOn, P.Get(key), shown(key).psOn }
+				end
+				local actions = {}
+				for _, label in ipairs({ "Quest items", "Hand in quests in this zone", "More guide tabs", "Show on map" }) do
+					actions[label] = shown(label) ~= nil
+				end
+				emit({ states = states, actions = actions })`,
+		}).emitted[0];
+		assert.deepEqual(out.states, [[false, true, true, false, false], [false, true, true, false, false], [true, false, false, true, true], [true, false, false, true, true], [true, false, false, true, true]], layout);
+		assert.deepEqual(out.actions, {
+			'Quest items': true, 'Hand in quests in this zone': true, 'More guide tabs': true, 'Show on map': true,
+		}, layout);
+	}
 });

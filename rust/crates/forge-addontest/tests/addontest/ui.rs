@@ -1304,6 +1304,7 @@ fn compact_mode_with_several_tabs_keeps_a_slim_strip_that_lists_and_switches_the
 fn compact_mode_with_six_tabs_truncates_the_titles_before_the_close_and_new_tab() {
 	let out = run(r#"
 		Polestar.Set("ui.compact", true)
+		F:SetWidth(430)
 		uistub.openTabs({ TABS[1], TABS[2], TABS[3], { "forever/alliance/03-darkshore", 1 }, { "forever/professions/cooking", 1 },
 			{ "forever/exploration/eastern-kingdoms-1-30", 1 } }, 1)
 		local strip = GF.parts.strip
@@ -1314,12 +1315,12 @@ fn compact_mode_with_six_tabs_truncates_the_titles_before_the_close_and_new_tab(
 			if b.Label:IsShown() and 27 + b.Label:GetWidth() > b:GetWidth() - 20 then bad[#bad + 1] = i end
 			if not b.Close:IsShown() then bad[#bad + 1] = "close " .. i end
 		end
-		emit({ n = #tabs, bad = table.concat(bad, ","), room = F:GetWidth() - used, add = strip.Add:GetWidth(), full = not strip.Add:IsEnabled() })"#)
+		emit({ n = #tabs, bad = table.concat(bad, ","), room = F:GetWidth() - used, add = strip.Add:GetWidth(), addEnabled = strip.Add:IsEnabled() and true or false })"#)
 	.remove(0);
 	assert_eq!(out["n"], 6);
 	assert_eq!(out["bad"], "", "each title ends clear of its close, and every tab has one");
 	assert!(f(&out["room"]) >= f(&out["add"]), "New tab keeps its room: {} for {}", out["room"], out["add"]);
-	assert_eq!(out["full"], true, "six tabs is the limit: New tab is off");
+	assert_eq!(out["addEnabled"], true, "New tab remains available");
 }
 
 #[test]
@@ -4032,4 +4033,54 @@ fn the_progress_bar_keeps_its_count_while_the_engine_counts_and_paints_the_new_o
 	assert_eq!(out["same"], true, "one painter for every ask: {out}");
 	assert_eq!(out["landed"], "70%");
 	assert_eq!(out["done"], 7);
+}
+
+#[test]
+fn right_click_shows_a_quest_outside_the_log_and_upcoming_steps_on_the_map() {
+	let out = run(r#"
+		local points = {}
+		Polestar.Maps = { GuidePointMenuItem = function(place, label)
+			if not (place and place.map and place.x and place.y) then return nil end
+			return { text = "Show on map", onClick = function() points[#points + 1] = { place.map, place.x, place.y, label } end }
+		end }
+		Polestar.QuestLogMenuItem = function()
+			return { text = "Show in quest log", disabled = true, onClick = function() error("quest is not in the log") end }
+		end
+		local function reveal(row)
+			stub.RunScript(row, "OnClick", "RightButton")
+			for _, r in ipairs(PolestarMenu and PolestarMenu.rows or {}) do
+				if r:IsShown() and r.Text:GetText() == "Show on map" then r:Click(); return end
+			end
+		end
+		Polestar.Set("ui.upcoming", 3)
+		Polestar.Set("ui.upcomingOpen", true)
+		uistub.setGuide(uistub.elwynn, 4)
+		reveal(rowFor("Investigate Echo Ridge"))
+		for i = 1, 3 do uistub.goal(4, i).status = "done" end
+		GF.Render()
+		reveal(rowFor("Brother Neals"))
+		reveal(GF.parts.person)
+		reveal(GF.upRows[1])
+		Polestar.UI.StepList.Toggle(true)
+		for _, row in ipairs(Polestar.UI.StepList.rows) do
+			if row:IsShown() and row.psIndex == 4 then reveal(row); break end
+		end
+		emit({ points = points, current = Polestar.Engine.GetStepIndex(), aimed = lastCall("AimGoal") or false,
+			manual = lastCall("SetTarget") or false, toggled = lastCall("ToggleGoal") or false })
+	"#)
+	.remove(0);
+	let points = out["points"].as_array().unwrap_or_else(|| panic!("no map actions in {out}"));
+	assert_eq!(points.len(), 5);
+	assert_eq!(points[0][1], 48.9);
+	assert_eq!(points[0][2], 41.6);
+	assert_eq!(points[1][1], 49.6);
+	assert_eq!(points[1][2], 40.4);
+	assert_eq!(points[3][1], 42.1);
+	assert_eq!(points[3][2], 65.9);
+	assert_eq!(points[2][1], points[4][1]);
+	assert_eq!(points[2][2], points[4][2]);
+	assert_eq!(out["current"], 4);
+	assert_eq!(out["aimed"], false);
+	assert_eq!(out["manual"], false);
+	assert_eq!(out["toggled"], false);
 }

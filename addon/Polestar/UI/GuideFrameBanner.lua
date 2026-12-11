@@ -133,6 +133,8 @@ ns.UI.GuideFrame.Part(function(GF)
 		local g = E and E.GetGuide and E.GetGuide()
 		-- On the way to a nearby service, a dungeon or a trainer (Nav.StartTrip),
 		-- or to a point of the player's own: the way back first.
+		local farm = ns.Nav and ns.Nav.Farming and ns.Nav.Farming()
+		if farm then return "farm", farm end
 		local t = navTrip()
 		if t then return "trip", t end
 		local own = ownPoint()
@@ -545,8 +547,12 @@ ns.UI.GuideFrame.Part(function(GF)
 		elseif kind == "log" then
 			banner.Icon:SetTexture(Theme.Media("icon-accept"))
 			local text = string.format(L["Quest log full: this step takes %d, and there is room for %d."], n.take, n.free)
-			local names = {}
-			for i, d in ipairs(n.drop) do names[i] = ns.Quoted(d.title) or ("#" .. d.quest) end
+			local names, open = {}, ns.RoutePlan.ProtectedQuestGuides()
+			for _, d in ipairs(n.drop) do
+				if not open[d.quest] and not ns.RoutePlan.DungeonGuideForQuest(d.quest) then
+					names[#names + 1] = ns.Quoted(d.title) or ("#" .. d.quest)
+				end
+			end
 			if #names > 0 then text = text .. "\n" .. string.format(L["Room to make: %s"], table.concat(names, ", ")) end
 			banner.Text:SetText(text)
 			placeLink(banner.Jump, L["Make room"], 0, -4)
@@ -614,6 +620,11 @@ ns.UI.GuideFrame.Part(function(GF)
 				placeLink(banner.Jump, string.format(L["Back to step %d"], live), 0, -4)
 			end
 			banner.Close:Show()
+		elseif kind == "farm" then
+			banner.Icon:SetTexture(Theme.Media("icon-goto"))
+			banner.Text:SetText(string.format(L["Farming %s"], n.name))
+			placeLink(banner.Jump, L["Stop farming"], 0, -4)
+			banner.Close:Hide()
 		elseif kind == "trip" or kind == "own" then
 			banner.Icon:SetTexture(Theme.Media("icon-goto"))
 			banner.Text:SetText(kind == "own" and string.format(L["On the way to your map point (%s)."], n.label or "")
@@ -810,7 +821,9 @@ ns.UI.GuideFrame.Part(function(GF)
 	function GF.TakeBanner()
 		local kind, n = bannerNotice()
 		local E = Engine()
-		if kind == "trip" then
+		if kind == "farm" then
+			ns.Nav.StopFarm()
+		elseif kind == "trip" then
 			ns.Nav.EndTrip()
 		elseif kind == "own" then
 			ns.Nav.BackToGuide()
@@ -931,7 +944,9 @@ ns.UI.GuideFrame.Part(function(GF)
 	-- until they have room again; a gear offer: that copy only).
 	function GF.DismissBanner(later)
 		local kind, n = bannerNotice()
-		if kind == "trip" then
+		if kind == "farm" then
+			ns.Nav.StopFarm()
+		elseif kind == "trip" then
 			ns.Nav.EndTrip()
 		elseif kind == "own" then
 			ns.Nav.BackToGuide()
@@ -1094,9 +1109,11 @@ ns.UI.GuideFrame.Part(function(GF)
 			if ns.IsLoggedIn() then GF.Layout() end
 		end)
 		-- A trip (Nav.StartTrip) began or ended: its banner shows or goes.
-		ns.On("NAV_TRIP", function()
+		local function navChanged()
 			if F and ns.IsLoggedIn() then GF.Layout() end
-		end)
+		end
+		ns.On("NAV_TRIP", navChanged)
+		ns.On("NAV_FARM", navChanged)
 		-- The arrow came onto a point of the player's own, or left one: its banner
 		-- shows or goes. Laid out only when that changes, not on every target;
 		-- looked at a frame later, once Journey.PlanTo has marked the point its own.

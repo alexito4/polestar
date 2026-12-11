@@ -140,7 +140,7 @@ ns.UI.GuideFrame.Part(function(GF)
 		end
 		-- The quest log cleanup (UI/QuestRoom.lua), while it has quests to list.
 		if has("questLog") then
-			local unneeded = ns.RoutePlan and ns.RoutePlan.Unneeded() or nil
+			local unneeded = ns.RoutePlan and ns.RoutePlan.Cleanup() or nil
 			if unneeded and #unneeded > 0 then
 				add({ text = L["Clean up quest log (%d)"]:format(#unneeded), icon = "cross", onClick = function() UI.ShowQuestRoom() end })
 			end
@@ -206,8 +206,7 @@ ns.UI.GuideFrame.Part(function(GF)
 		local list = E and E.ClosedTabs and E.ClosedTabs()
 		local last = list and list[1]
 		if not last then return nil end
-		local tabs = tabsOf(E) or {}
-		return { text = L["Reopen closed tab"], icon = "reset", tip = last.title, disabled = #tabs >= (E.MAX_TABS or 6),
+		return { text = L["Reopen closed tab"], icon = "reset", tip = last.title,
 			onClick = function() E.ReopenClosedTab() end }
 	end
 

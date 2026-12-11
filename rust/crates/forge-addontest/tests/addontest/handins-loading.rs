@@ -136,7 +136,7 @@ fn restored_individual_handins_wait_for_the_log_and_only_pick_up_their_own_quest
 		"",
 		Some(format!("PolestarCharDB = {}", lua_value(&saved))),
 		r#"
-local amber, lost = 'lookup/carried/7101', 'lookup/carried/7106'
+local amber, lost = 'lookup/carried/quest:7101', 'lookup/carried/quest:7106'
 local function guide(id) return Polestar.Guides.Get(id) end
 local restored = tabIds()
 local waiting = { notes(guide(amber)), notes(guide(lost)) }
@@ -150,7 +150,7 @@ emit({restored=restored, waiting=waiting, empty=empty, tabs=tabIds(), active=E.G
 	map=placed and placed.map or false, manual=manual and manual.currentLog and manual.map == nil or false})
 "#,
 	);
-	assert_eq!(out["restored"], json!(["lookup/carried/7101", "lookup/carried/7106", ID]), "{out}");
+	assert_eq!(out["restored"], json!(["lookup/carried/quest:7101", "lookup/carried/quest:7106", ID]), "{out}");
 	assert_eq!(out["waiting"], json!(["Waiting for your quest log.", "Waiting for your quest log."]), "{out}");
 	assert_eq!(out["empty"], "This quest is not ready to hand in.", "{out}");
 	assert_eq!(out["tabs"], out["restored"], "{out}");

@@ -781,6 +781,7 @@ end
 -- quests a frame, reading only startItem, objectives and items straight from
 -- the chunks' text (no quest record decoded, like fieldOfAll above). Until it
 -- is in an item has none (nil), and QUESTDB_ITEM_QUESTS says it is.
+-- Returns the linked quests (or nil) and whether the index is ready.
 Q.ITEM_SLICE = 100
 local itemQuests, itemQuestsOf, itemNext -- the index, the ids it is built from, the next id's place while building
 local itemCursor = {}
@@ -885,8 +886,8 @@ function Q.ItemQuests(itemID)
 		itemCursor.text, itemCursor.id, itemCursor.at = nil, nil, nil
 		if not building then ns.After(0, itemSlice) end
 	end
-	if itemNext then return nil end
-	return itemQuests[itemID]
+	if itemNext then return nil, false end
+	return itemQuests[itemID], true
 end
 
 ---------------------------------------------------------------------------

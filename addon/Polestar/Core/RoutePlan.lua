@@ -5,9 +5,11 @@ local ADDON, ns = ...
 local L = ns.L
 local Plan = {}
 ns.RoutePlan = Plan
+ns.RegisterDefaults("behavior", { protectOpenGuideQuests = true })
 local plans = {} -- guide -> its route (build), until Plan.Invalidate
 local others -- the other tabs' routes and the open dungeons' quests (elsewhere), until Plan.Invalidate
 local uses = {} -- guide id -> its chain's quests (chainQuests; false: it can't say), until Plan.Invalidate
+local openQuestGuides -- quest -> an open guide that references it
 local chainQuests -- all quests a guide's chain uses, including every unchosen option
 
 local function nextGuide(g, player)
@@ -129,7 +131,7 @@ local function planOf(g)
 	return p
 end
 
-function Plan.Invalidate() plans, others, uses = {}, nil, {} end
+function Plan.Invalidate() plans, others, uses, openQuestGuides = {}, nil, {}, nil end
 
 local function copy(entry, status)
 	local out = {}
@@ -186,14 +188,17 @@ local function elsewhere(active)
 	if others then return others end
 	local E, D = ns.Engine, ns.Dungeons
 	local tabs = E.TabLiveSteps and E.TabLiveSteps() or {}
-	local routes, keys, quests = {}, {}, {}
+	local routes, keys, quests, protected = {}, {}, {}, {}
 	for pass = 1, 2 do
 		for _, t in ipairs(tabs) do
 			local g = t.guide
 			if g and leveling(g) == (pass == 1) then
 				if g.id ~= active.id then routes[#routes + 1] = { plan = planOf(g), live = t.live, leveling = pass == 1 } end
 				local lk = g.lookup
-				if lk and (lk.kind == "pickup" or lk.kind == "handin") and lk.id ~= nil then keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin" } end
+				local persistent = D and D.DungeonGuideKey and D.DungeonGuideKey(g)
+				if lk and (lk.kind == "pickup" or lk.kind == "handin" or persistent) and lk.id ~= nil then
+					keys[#keys + 1] = { key = lk.id, handin = lk.kind == "handin", guide = persistent and g or nil }
+				end
 				-- Several dungeons' pick-up or hand-in guide (Dungeons.PickupsGuide, HandinsGuide): each of them.
 				if lk and (lk.kind == "pickups" or lk.kind == "handins") and type(lk.id) == "string" then
 					for k in lk.id:gmatch("[^,]+") do keys[#keys + 1] = { key = k, handin = lk.kind == "handins" } end
@@ -210,12 +215,32 @@ local function elsewhere(active)
 					local q = quests[pq.id]
 					if not q then quests[pq.id] = { key = k.key, title = title, handin = k.handin }
 					elseif k.handin then q.handin = true end
+					if k.guide then
+						protected[pq.id] = k.guide
+						for _, id in ipairs(pq.chain or {}) do protected[id] = k.guide end
+					end
+				end
+				if k.guide then
+					for _, step in ipairs(k.guide.steps) do
+						for _, goal in ipairs(step.goals) do
+							if goal.quest then protected[goal.quest] = k.guide end
+						end
+					end
 				end
 			end
 		end
 	end
-	others = { routes = routes, dungeons = quests, dungeonKeys = keys }
+	others = { routes = routes, dungeons = quests, dungeonKeys = keys, protected = protected }
 	return others
+end
+
+-- A Dungeon Guide covers its dungeon's quests throughout the run, including
+-- those the pickup planner leaves as "In your log already".
+function Plan.DungeonGuideForQuest(q)
+	local E, D = ns.Engine, ns.Dungeons
+	if not (D and D.GuideEnabled and D.GuideEnabled() and E and E.GetGuide) then return nil end
+	local active = E.GetGuide()
+	return active and elsewhere(active).protected[q] or nil
 end
 
 -- Guides and open dungeons ahead on the active route (and other open tabs),
@@ -501,7 +526,7 @@ function Plan.Unneeded()
 		elseif (status == "later" or (status == "other" and r.via == "later")) and grey(C, q, level) and E and E.GreyLeftOut and E.GreyLeftOut(r.guide, q, level) then
 			status = "grey"
 		end
-		if (NEVER[status] or status == "grey") and not Plan.OpensAhead(q) and not Plan.UsedAhead(q, status == "grey") then
+		if (NEVER[status] or status == "grey") and not Plan.DungeonGuideForQuest(q) and not Plan.OpensAhead(q) and not Plan.UsedAhead(q, status == "grey") then
 			local guideTitle = r.guide and active and r.guide ~= active.id and (r.title or r.guide) or nil
 			local fromGuide = (status == "unplanned" or (status == "grey" and r.status == "unplanned"))
 				and active and plan and leftGuideFor(q, active, plan, player) or nil
@@ -513,6 +538,18 @@ function Plan.Unneeded()
 				fromGuide = fromGuide,
 			}
 		end
+	end
+	return out
+end
+
+-- The cleanup window and its menu count protect any quest mentioned by a
+-- guide actually open in a tab, including work with no scheduled hand-in.
+function Plan.Cleanup()
+	local list = Plan.Unneeded()
+	if not list or not Plan.ProtectionOn() then return list end
+	local open, out = Plan.ProtectedQuestGuides(), {}
+	for _, entry in ipairs(list) do
+		if not open[entry.quest] then out[#out + 1] = entry end
 	end
 	return out
 end
@@ -679,6 +716,34 @@ local function finished(q)
 	return rec ~= nil and #(rec.objectives or {}) == 0
 end
 
+-- A provisional nearest-first order. A dependent stop waits for its
+-- prerequisite stops even when it is closer.
+function Plan.OrderStops(stops, from)
+	local order, used, here = {}, {}, from
+	for _ = 1, #stops do
+		local best, seconds
+		for i, stop in ipairs(stops) do
+			if not used[i] then
+				local ready = true
+				for _, dep in ipairs(stop.deps or {}) do
+					if not used[dep] then ready = false; break end
+				end
+				if ready then
+					local cost = here and stop.inP and ns.DirectTravelCost(here, stop.inP) or 1e9
+					if not best or cost < seconds then best, seconds = i, cost end
+				end
+			end
+		end
+		if not best then break end
+		order[#order + 1], used[best], here = best, true, stops[best].outP or here
+	end
+	return order
+end
+
+function Plan.RecipientKey(at)
+	return table.concat({ at.npc and "npc" or "object", at.npc or at.object, at.map, at.x, at.y, at.f or "l" }, ":")
+end
+
 -- The ready, non-failed quests in the current log, once each, in log order.
 -- With a quest id, consider just that log entry.
 -- Completion history is not readiness: a repeatable can be ready again.
@@ -836,21 +901,23 @@ end
 -- wherever it is used (the Codex's `endItem`, #5239: Talvash's Phial of
 -- Scrying and the scrying bowl that takes Find the Gems) has no place:
 -- { npc | object, name, item, anywhere = true }.
-function Plan.Ender(q)
+-- With a zone the ender needs an actual spawn there.
+function Plan.Ender(q, zone)
 	local X, Lk = ns.Codex, ns.Lookup
 	local rec = X and X.Quest and Lk and Lk.QuestEnd and X.Quest(q)
 	local item = rec and rec.endItem
-	if item and (ns.Compat.GetItemCount(item) or 0) > 0 then
+	if not zone and item and (ns.Compat.GetItemCount(item) or 0) > 0 then
 		local ends = rec["end"] or {}
 		local object, npc = (ends.object or {})[1], (ends.npc or {})[1]
 		if object or npc then
 			return { object = object, npc = not object and npc or nil, name = X.Name(object and "object" or "npc", object or npc), item = item, anywhere = true }
 		end
 	end
-	local e = rec and Lk.QuestEnd(rec["end"], ns.PlayerPoint(), nil, true)
+	local accepts = zone and function(s) return ns.Compat.GetZoneMap(s.map) == zone end
+	local e = rec and Lk.QuestEnd(rec["end"], ns.PlayerPoint(), nil, true, accepts)
 	if e and e.hostile then return nil end
 	local s = e and e.spawn
-	if not (s and s.map and s.x and s.y) then return rec and insideEnder(rec["end"]) or nil end
+	if not (s and s.map and s.x and s.y) then return not zone and rec and insideEnder(rec["end"]) or nil end
 	-- Guide goals use "e" for Era and no f for live coordinates; the Codex's
 	-- explicit "l" is the same live frame, but is not a valid guide-goal value.
 	return { npc = e.npc, object = e.object, name = e.name, map = s.map, x = s.x, y = s.y,
@@ -880,6 +947,46 @@ local function addQuests(set, list)
 	end
 end
 
+local function guideQuests(set, g, player, skipDungeons)
+	local G, E = ns.Guides, ns.Engine
+	for _, step in ipairs(g.steps or {}) do
+		if G.Matches(step.only, player) and not (skipDungeons and dungeonSkipped(step, E)) then
+			for _, p in ipairs(step.when or {}) do addQuests(set, p.q) end
+			for _, goal in ipairs(step.goals or {}) do
+				if goal.quest and G.Matches(goal.only, player) then
+					set[goal.quest] = true
+					addQuests(set, goal.pre)
+					addQuests(set, goal.preAll)
+					addQuests(set, goal.crumbs)
+				end
+			end
+		end
+	end
+end
+
+local noProtectedQuests = {}
+function Plan.ProtectionOn()
+	return ns.Get("behavior.protectOpenGuideQuests") ~= false
+end
+
+function Plan.ProtectedQuestGuides()
+	if not Plan.ProtectionOn() then return noProtectedQuests end
+	if openQuestGuides then return openQuestGuides end
+	local E, G = ns.Engine, ns.Guides
+	local player, quests = ns.Compat.GetPlayerInfo() or {}, {}
+	local tabs = E and E.TabLiveSteps and E.TabLiveSteps() or {}
+	for _, tab in ipairs(tabs) do
+		local g = tab.guide
+		if g and G.GuideMatches(g, player) then
+			local set = {}
+			guideQuests(set, g, player, false)
+			for q in pairs(set) do quests[q] = quests[q] or g end
+		end
+	end
+	openQuestGuides = quests
+	return quests
+end
+
 -- Every quest guide g's chain uses for this character (quest -> true): its
 -- unambiguous predecessors (firstOf), g, and each guide after it, every
 -- option of a route choice not made yet. A quest counts when one of their
@@ -890,7 +997,7 @@ end
 function chainQuests(g)
 	local set = uses[g.id]
 	if set ~= nil then return set or nil end
-	local G, E, player = ns.Guides, ns.Engine, ns.Compat.GetPlayerInfo() or {}
+	local G, player = ns.Guides, ns.Compat.GetPlayerInfo() or {}
 	set = {}
 	local queue, seen, i = { firstOf(g, player) }, {}, 1
 	while queue[i] do
@@ -898,19 +1005,7 @@ function chainQuests(g)
 		i = i + 1
 		if not seen[cur.id] then
 			seen[cur.id] = true
-			for _, step in ipairs(cur.steps or {}) do
-				if G.Matches(step.only, player) and not dungeonSkipped(step, E) then
-					for _, p in ipairs(step.when or {}) do addQuests(set, p.q) end
-					for _, goal in ipairs(step.goals or {}) do
-						if goal.quest and G.Matches(goal.only, player) then
-							set[goal.quest] = true
-							addQuests(set, goal.pre)
-							addQuests(set, goal.preAll)
-							addQuests(set, goal.crumbs)
-						end
-					end
-				end
-			end
+			guideQuests(set, cur, player, true)
 			local id, pending, unloaded = nextGuide(cur, player)
 			if unloaded or (id and not G.Get(id)) then
 				uses[g.id] = false

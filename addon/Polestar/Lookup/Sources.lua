@@ -334,8 +334,20 @@ end
 -- `direct` every spawn by the straight line (computing `from` once); else the
 -- few closest on this continent plus cross-continent map representatives, by
 -- route (above).
-local function nearest(spawns, from, direct)
+local function nearest(spawns, from, direct, accepts)
 	if type(spawns) ~= "table" or #spawns == 0 then return nil end
+	if accepts then
+		local eligible = {}
+		for i = 1, #spawns do
+			-- A border spawn must qualify in its live zone.
+			local s = liveTwin(spawns, spawns[i])
+			if s.map and s.x and s.y and accepts(s) then
+				eligible[#eligible + 1] = s
+			end
+		end
+		if #eligible == 0 then return nil end
+		spawns = eligible
+	end
 	if not from then return liveTwin(spawns, spawns[1]), nil end
 	local best, bestT
 	if direct then
@@ -375,19 +387,19 @@ local function nearest(spawns, from, direct)
 end
 Lookup.Nearest = nearest
 
-local function npcSpawn(npcId, from, direct)
+local function npcSpawn(npcId, from, direct, accepts)
 	local C = Codex()
 	local npc = npcId and C.Npc(npcId)
 	if not npc then return nil end
-	local s, t = nearest(npc.spawns, from, direct)
+	local s, t = nearest(npc.spawns, from, direct, accepts)
 	return npc, s, t
 end
 
-local function objectSpawn(objectId, from, direct)
+local function objectSpawn(objectId, from, direct, accepts)
 	local C = Codex()
 	local obj = objectId and C.Object(objectId)
 	if not obj then return nil end
-	local s, t = nearest(obj.spawns, from, direct)
+	local s, t = nearest(obj.spawns, from, direct, accepts)
 	return obj, s, t
 end
 
@@ -401,19 +413,19 @@ local function closer(best, c)
 	return best
 end
 
-local function questEnd(ends, from, p, direct)
+local function questEnd(ends, from, p, direct, accepts)
 	if type(ends) ~= "table" then return nil end
 	p = p or playerInfo()
 	local best, other
 	for _, id in ipairs(ends.npc or {}) do
-		local npc, s, t = npcSpawn(id, from, direct)
+		local npc, s, t = npcSpawn(id, from, direct, accepts)
 		if npc and s then
 			local c = { npc = npc.id, name = npc.name, spawn = s, travel = t }
 			if sideOK(npc.faction, p) then best = closer(best, c) else c.faction = npc.faction; other = closer(other, c) end
 		end
 	end
 	for _, id in ipairs(ends.object or {}) do
-		local obj, s, t = objectSpawn(id, from, direct)
+		local obj, s, t = objectSpawn(id, from, direct, accepts)
 		if obj and s then best = closer(best, { object = obj.id, name = obj.name, spawn = s, travel = t }) end
 	end
 	if best then return best end
