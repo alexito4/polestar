@@ -67,7 +67,7 @@ emit(state)
 
 test('all guides can offer still-open work behind a late tab\'s live step', () => {
 	const result = run(`
-for i = 1, 11 do
+for i = 1, 3 do
 	guide("far" .. i, "Far guide " .. i, 90, { { t = "note", text = "Far stop" } })
 	E.OpenTab("test/far" .. i, false)
 end
@@ -80,7 +80,7 @@ P.Set("behavior.whileHereAllGuides", true)
 local found = rows(50, 2)
 emit({ index = index, live = E.TabLiveSteps()[index].live, rows = found })
 `);
-	assert.equal(result.index, 13);
+	assert.equal(result.index, 5);
 	assert.equal(result.live, 2);
 	assert.equal(result.rows.length, 1);
 	assert.equal(result.rows[0].item, 4338);

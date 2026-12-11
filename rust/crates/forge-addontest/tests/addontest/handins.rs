@@ -310,25 +310,26 @@ emit({before=before, after=tabIds(), ids=ids(Polestar.Guides.Get('lookup/carried
 }
 
 #[test]
-fn both_hand_in_routes_can_open_beyond_six_tabs() {
+fn a_hand_in_route_opens_in_a_seventh_tab_without_replacing_the_others() {
 	let out = run(
 		"w.onQuest(7101, {})",
 		None,
 		r#"
 for i=1,6 do openOther('test/' .. i) end
 local before = tabIds()
-local all = H.Start(); settle()
-local zone = H.StartZone(); settle()
-emit({before=before, after=tabIds(), all=all, zone=zone, active=E.GetGuide().id})
+local id, why = H.Start(); settle()
+emit({before=before, after=tabIds(), id=id, why=why, active=E.GetGuide().id})
 "#,
 	);
-	assert_eq!(out["all"], ID);
-	assert_eq!(out["zone"], "lookup/carried/9001");
-	assert_eq!(out["active"], out["zone"]);
-	let mut expected = out["before"].as_array().unwrap().clone();
-	assert_eq!(expected.len(), 6);
-	expected.extend([out["all"].clone(), out["zone"].clone()]);
-	assert_eq!(out["after"], json!(expected));
+	assert_eq!(out["id"], ID);
+	assert_eq!(out["why"], Value::Null);
+	let before = out["before"].as_array().unwrap();
+	let after = out["after"].as_array().unwrap();
+	assert_eq!(before.len(), 6);
+	assert_eq!(after.len(), 7);
+	assert_eq!(&after[..6], before);
+	assert_eq!(after[6], ID);
+	assert_eq!(out["active"], ID);
 }
 
 #[test]

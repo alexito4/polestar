@@ -145,8 +145,9 @@ local function handIn(q)
 	return { title = to and to.name or title, goals = { goal } }, to
 end
 
-local function routeSteps(stops, order, missing)
+local function routeSteps(stops, order, missing, anywhere)
 	local steps = {}
+	for _, step in ipairs(anywhere) do steps[#steps + 1] = step end
 	for _, i in ipairs(order) do
 		for _, step in ipairs(stops[i].steps) do steps[#steps + 1] = step end
 	end
@@ -160,6 +161,7 @@ local function build(id)
 	local route = ns.RoutePlan
 	local ready, player, from = readyQuests(), Lookup.PlayerInfo(), ns.PlayerPoint()
 	local seen, missing, nextHandin, work, stops, byRecipient = {}, {}, {}, {}, {}, {}
+	local anywhere = {}
 	for part in tostring(id):gmatch("[^-]+") do
 		local kind, raw = part:match("^([la])(%d+)$")
 		if not kind then return nil, "unknown" end
@@ -174,17 +176,24 @@ local function build(id)
 	for _, q in ipairs(nextHandin) do
 		if not seen[q] then
 			local step, at = handIn(q)
-			local key = at and route.RecipientKey(at)
-			local i = key and byRecipient[key]
-			if i then
-				local goals = stops[i].steps[1].goals
-				goals[#goals + 1] = step.goals[1]
+			if at and at.anywhere then
+				local itemName = ns.Codex.Name("item", at.item) or (L["Item"] .. " " .. at.item)
+				table.insert(step.goals, 1, { t = "use", item = at.item, itemName = itemName, anywhere = true })
+				anywhere[#anywhere + 1] = step
+				seen[q] = 0 -- Already in the route before travel starts.
 			else
-				i = #stops + 1
-				stops[i] = { inP = at, outP = at, deps = {}, steps = { step } }
-				if key then byRecipient[key] = i end
+				local key = at and route.RecipientKey(at)
+				local i = key and byRecipient[key]
+				if i then
+					local goals = stops[i].steps[1].goals
+					goals[#goals + 1] = step.goals[1]
+				else
+					i = #stops + 1
+					stops[i] = { inP = at, outP = at, deps = {}, steps = { step } }
+					if key then byRecipient[key] = i end
+				end
+				seen[q] = i
 			end
-			seen[q] = i
 		end
 	end
 	for _, task in ipairs(work) do
@@ -204,7 +213,7 @@ local function build(id)
 						for _, goal in ipairs(step.goals) do
 							if goal.map and goal.x and goal.y and not goal.optional then first, last = first or goal, goal end
 						end
-					elseif dep ~= i then
+					elseif dep ~= i and dep ~= 0 then
 						deps[#deps + 1] = dep
 					end
 				end
@@ -215,8 +224,8 @@ local function build(id)
 		end
 	end
 	local order = route.OrderStops(stops, from)
-	plans[id] = { stops = stops, from = from, missing = missing }
-	return { title = TITLE, steps = routeSteps(stops, order, missing) }
+	plans[id] = { stops = stops, from = from, missing = missing, anywhere = anywhere }
+	return { title = TITLE, steps = routeSteps(stops, order, missing, anywhere) }
 end
 
 Lookup.RegisterPlanner(KIND, build)
@@ -246,7 +255,7 @@ local function refine(id, gid)
 		for _, t in ipairs(E.TabLiveSteps()) do if t.guide == guide then return t.live == first end end
 		return false
 	end, function(order)
-		E.ReplaceSteps(gid, routeSteps(plan.stops, order, plan.missing))
+		E.ReplaceSteps(gid, routeSteps(plan.stops, order, plan.missing, plan.anywhere))
 	end)
 end
 
