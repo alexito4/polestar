@@ -202,7 +202,7 @@ fn the_complete_page_shows_the_carried_quests_as_rows_and_the_off_route_line_and
 		out["offroute"],
 		json!({ "title": "Quests in your log", "heads": ["Carried on", "Not part of your route"], "switch": false, "guideMe": false, "rows": [
 			["A Grim Task", "Finished: no guide of your route hands it in", true],
-			["Deadmines Errand", "Not in any guide of your route", true],
+			["Deadmines Errand", "In your open guide · A", false],
 			["Kept Errand", "Finished in C (11–15)", false],
 			["Next Guide's", "Finished in B (8–11)", false],
 			["Tharil'zun", "Not in any guide of your route", true],
@@ -211,7 +211,7 @@ fn the_complete_page_shows_the_carried_quests_as_rows_and_the_off_route_line_and
 		"{out}"
 	);
 	assert_eq!(out["later"], out["offroute"], "a carried row opens the same list; {out}");
-	assert_eq!(out["pad"], json!({ "row": true, "stray": true, "abandons": 4 }), "{out}");
+	assert_eq!(out["pad"], json!({ "row": true, "stray": true, "abandons": 3 }), "{out}");
 	assert_eq!(out["after"], json!({ "rows": 2, "stray": false }), "{out}");
 	assert_eq!(out["none"], false, "{out}");
 }
