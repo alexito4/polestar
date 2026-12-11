@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 
-from sync import GIT_AUTHOR, UPSTREAM, ancestor, command, git, github, output, sha, summary
+from sync import GIT_AUTHOR, UPSTREAM, ancestor, command, git, github, output, push_to_fork, sha, summary
 
 
 TAG = re.compile(r"v(\d+\.\d+\.\d+(?:\.\d+)?)")
@@ -57,7 +57,7 @@ def discover(upstream, passing):
             return
         else:
             git(*GIT_AUTHOR, "tag", "--annotate", "--message", json.dumps({"upstream": upstream}), marker, passing)
-            git("push", "origin", f"{ref}:{ref}")
+            push_to_fork(f"{ref}:{ref}")
         output("release", tag)
         output("source", passing)
         output("upstream", upstream)
@@ -111,13 +111,20 @@ def build(upstream, passing, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["discover", "build"])
+    parser.add_argument("stage", choices=["discover", "build", "record"])
     args = parser.parse_args()
     passing = os.environ["PASSING_FORK"]
     if args.stage == "discover":
         discover(json.loads(os.environ["SYNC_PLAN"])["upstream"], passing)
-    else:
+    elif args.stage == "build":
         build(os.environ["PASSING_UPSTREAM"], passing, os.environ["ADDON_RELEASE"])
+    else:
+        name = os.environ["PACKAGE"]
+        if not name.startswith("polestar-windows-") or not TAG.fullmatch(name.removeprefix("polestar-windows-")):
+            raise ValueError("Invalid packaged release marker")
+        git("fetch", "--no-tags", "origin", passing)
+        commit = sha(passing)
+        push_to_fork(f"{commit}:refs/tags/{name}")
 
 
 if __name__ == "__main__":
