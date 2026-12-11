@@ -217,7 +217,7 @@ fn the_release_zip_includes_the_built_data_addons_and_leaves_out_ones_not_built(
 	);
 	// The language folders last; the folders they replaced are named, never shipped, and so are the ones 0.4.3
 	// folded into others (#3507).
-	fake_addons(&root.join("addon"), &["Polestar_frFR", "Polestar_Guides_deDE", "Polestar_Names_deDE", "Polestar_Looks", "Polestar_Guides_Orc", "Polestar_Skin_Vellum"]);
+	fake_addons(&root.join("addon"), &["Polestar_frFR", "Polestar_Guides_deDE", "Polestar_Names_deDE", "Polestar_Looks", "Polestar_Guides_Orc", "Polestar_Skin_Vellum", "Polestar_GroupFinder"]);
 	let r = pack_ours(&root, &dist);
 	assert_eq!(r.status, 0, "{}", r.out());
 	assert_eq!(
@@ -227,8 +227,8 @@ fn the_release_zip_includes_the_built_data_addons_and_leaves_out_ones_not_built(
 	for old in ["Polestar_Guides_deDE", "Polestar_Names_deDE"] {
 		assert!(r.stdout.contains(&format!("note: {old} is left from before 0.3.0")), "{}", r.out());
 	}
-	for old in ["Polestar_Looks", "Polestar_Guides_Orc", "Polestar_Skin_Vellum"] {
-		assert!(r.stdout.contains(&format!("note: {old} is left from before 0.4.3")), "{}", r.out());
+	for old in ["Polestar_Looks", "Polestar_Guides_Orc", "Polestar_Skin_Vellum", "Polestar_GroupFinder"] {
+		assert!(r.stdout.contains(&format!("note: {old} was folded into another folder")), "{}", r.out());
 	}
 }
 
@@ -247,6 +247,41 @@ fn pack_refuses_a_release_without_the_codex_or_with_a_local_one_and_writes_no_zi
 	assert_eq!(r.status, 1);
 	assert!(r.stderr.contains("Polestar_Codex it is a --local-extras build"), "{}", r.out());
 	assert!(!local.join("dist").exists());
+}
+
+// professions.json is kept, not built, by `forge data build`: pack ships only this forge's build of it from the
+// same data and sources, naming the professions that differ; without the source cache it says it did not check.
+#[test]
+fn pack_refuses_a_professions_json_this_forge_does_not_build_from_the_data_and_writes_no_zip() {
+	let unchecked = checkout("professions-unchecked", &RELEASE);
+	let r = pack_ours(&unchecked, &unchecked.join("dist"));
+	assert_eq!(r.status, 0, "{}", r.out());
+	assert!(r.stderr.contains("professions.json not checked against this forge's build: no "), "{}", r.out());
+
+	let root = checkout("professions-stale", &RELEASE);
+	copy_dir(&repo().join("tests/fixtures/professions"), &root.join("data/sources"));
+	let data = root.join("reference");
+	copy_dir(&repo().join("tests/fixtures/dsl/data"), &data);
+	let mut o = forge_data::professions::Options::new(&root);
+	o.data = data.clone();
+	forge_data::professions::write(&data, &forge_data::professions::build(&o).unwrap()).unwrap();
+	let (g, d, dist) = (fixture("tests/fixtures/dsl/guides"), data.to_string_lossy().into_owned(), root.join("dist"));
+	let pack = || forge(&root, &["--root", &root.to_string_lossy(), "--guides", &g, "--data", &d, "--dist", &dist.to_string_lossy()]);
+	let r = pack();
+	assert_eq!(r.status, 0, "this forge's build passes: {}", r.out());
+	assert!(!r.stderr.contains("professions.json not checked"), "{}", r.out());
+
+	// Another build's file: Tailoring's first rank capped elsewhere.
+	let file = data.join("professions.json");
+	let mut p: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+	assert_eq!(p["197"]["name"], "Tailoring");
+	p["197"]["ranks"][0]["max"] = serde_json::json!(70);
+	std::fs::write(&file, p.to_string()).unwrap();
+	std::fs::remove_dir_all(&dist).unwrap();
+	let r = pack();
+	assert_eq!(r.status, 1, "{}", r.out());
+	assert!(r.stderr.contains("professions.json is not what this forge builds from the same data and sources (differs in Tailoring)"), "{}", r.out());
+	assert!(!dist.exists());
 }
 
 #[test]
@@ -542,8 +577,9 @@ fn pack_refuses_guides_whose_legs_are_stale_naming_each_and_writes_no_zip() {
 	assert!(!dist.exists(), "no zip: {:?}", std::fs::read_dir(&dist).map(|d| d.count()).ok());
 }
 
-// Since 0.4.3 (#3507) our pack's legs ship in the faction part, one file per race (the fixture guides are
-// Alliance's: Human's in Polestar_Guides_Alliance), and no race part does.
+// Since 0.4.3 (#3507) our pack's legs ship in the faction part: shared legs in Legs.lua and race-only legs
+// in Legs_<race>.lua (the fixture guides are Alliance's: 02-elwynn shared in Legs.lua, 01-northshire Human
+// in Legs_Human.lua), and no race part does.
 #[test]
 fn pack_ships_current_legs_in_the_faction_part() {
 	let root = checkout("fresh-legs", &RELEASE);
@@ -553,8 +589,9 @@ fn pack_ships_current_legs_in_the_faction_part() {
 	let r = forge(&root, &["--root", &root.to_string_lossy(), "--guides", &guides.to_string_lossy(), "--data", &d, "--dist", &dist.to_string_lossy()]);
 	assert_eq!(r.status, 0, "{}", r.out());
 	let names = names(&dist.join(format!("Polestar-{VERSION}.zip")));
+	assert!(names.iter().any(|n| n == "Polestar_Guides_Alliance/Legs.lua"), "{names:?}");
 	assert!(names.iter().any(|n| n == "Polestar_Guides_Alliance/Legs_Human.lua"), "{names:?}");
-	assert!(!names.iter().any(|n| n.ends_with("/Legs.lua") || n.starts_with("Polestar_Guides_Human/")), "{names:?}");
+	assert!(!names.iter().any(|n| n == "Polestar_Guides_Alliance/Legs_Dwarf.lua" || n.starts_with("Polestar_Guides_Human/")), "{names:?}");
 }
 
 #[test]

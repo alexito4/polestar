@@ -16,13 +16,13 @@ return {
 	-- {quest:5401} Argent Dawn Commission
 	["{quest:5401} (Alliance)"] = "{quest:5401}（聯盟）",
 	-- {npc:10840} Argent Officer Pureheart · {area:3197} Chillwind Camp · {zone:1422} Western Plaguelands · {object:2160} The Argent Dawn · {npc:11039} Duke Nicholas Zverenhoff · {area:2268} Light's Hope Chapel
-	["{npc:10840} stands in {area:3197}, in the south of the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Wear the Commission trinket while you fight the Scourge: Scourgestones only drop while you wear it. {npc:11039} at {area:2268} gives the same Commission; you can only take one."] = "{npc:10840}站在{area:3197}，在{zone:1422}南部。{object:2160}對所有人從中立200開始。打天災時戴上委任狀飾品：只有戴著它天災石才會掉落。{area:2268}的{npc:11039}給同樣的委任狀；你只能拿一個。",
+	["{npc:10840} stands in {area:3197}, in the south of the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Scourgestones only drop while the Commission trinket is worn. {npc:11039} at {area:2268} gives the same Commission; only one can be taken."] = "",
 
 	-- Step 2: Argent Dawn Commission (Horde)
 	-- {quest:5405} Argent Dawn Commission
 	["{quest:5405} (Horde)"] = "{quest:5405}（部落）",
 	-- {npc:10839} Argent Officer Garush · {area:152} Bulwark · {zone:1420} Tirisfal Glades · {zone:1422} Western Plaguelands · {object:2160} The Argent Dawn · {npc:11039} Duke Nicholas Zverenhoff · {area:2268} Light's Hope Chapel
-	["{npc:10839} stands at the {area:152}, on the road from {zone:1420} into the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Wear the Commission trinket while you fight the Scourge: Scourgestones only drop while you wear it. {npc:11039} at {area:2268} gives the same Commission; you can only take one."] = "{npc:10839}站在{area:152}，位於從{zone:1420}進入{zone:1422}的路上。{object:2160}對所有人從中立200開始。打天災時戴上委任狀飾品：只有戴著它天災石才會掉落。{area:2268}的{npc:11039}給同樣的委任狀；你只能拿一個。",
+	["{npc:10839} stands at the {area:152}, on the road from {zone:1420} into the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Scourgestones only drop while the Commission trinket is worn. {npc:11039} at {area:2268} gives the same Commission; only one can be taken."] = "",
 
 	-- Step 3: Neutral to Friendly: Scourge of the Western Plaguelands
 	-- {zone:1422} Western Plaguelands
@@ -30,6 +30,7 @@ return {
 	-- {area:199} Felstone Field · {area:200} Dalson's Tears · {area:202} Writhing Haunt · {area:201} Gahrron's Withering · {quest:5510} Minion's Scourgestones · {npc:10838} Commander Ashlam Valorfist · {area:3197} Chillwind Camp
 	-- plural, as words: Scourge Cauldrons = {object:176392} Scourge Cauldron
 	["Every Scourge kill in the Plaguelands gives 5 reputation (named ones 15), from the level 50 ghouls and skeletons up; at level 60 pick the level 53 and up ones, since in Classic grey mobs give only about a fifth. Neutral to Friendly is 2,800: about 560 kills, fewer with the Plaguelands quests on the way. The densest Scourge stand around the four Scourge Cauldrons: {area:199} west of Andorhal (skeletons, 50-53), {area:200} north of Andorhal (zombies and ghouls, 52-55), the {area:202} in the south (ghouls, 54-55) and {area:201} in the east (ghosts, 56-57). Keep every Scourgestone and every quest you can save: turn-ins never stop counting, kills do. {quest:5510} drop from about four in ten of these Scourge, Invader's from about a third of the level 56 and up ones. If you die, take the Commission off and put it back on: it can lose its effect. Paladins (Human and Dwarf): {npc:10838} at {area:3197} asks 20 {quest:5510} once for Dispelling Evil, 100 reputation instead of 25. The Legacy perk Diplomat adds up to 10% to every gain."] = "在瘟疫之地每殺一個天災給5聲望（具名的給15），從50級的食屍鬼和骷髏起；60級時挑53級及以上的，因為經典舊世中灰色怪物只給約五分之一。中立到友善需2,800：約560殺，路上做瘟疫之地任務會更少。天災最密集的地方在四口天災瘟疫鍋周圍：安多哈爾以西的{area:199}（骷髏，50-53）、安多哈爾以北的{area:200}（殭屍和食屍鬼，52-55）、南部的{area:202}（食屍鬼，54-55）和東部的{area:201}（鬼魂，56-57）。每塊天災石和每個能攢的任務都留著：交付永遠算數，殺怪則不然。這些天災約十分之四掉{quest:5510}，56級及以上的約三分之一掉入侵者之天災石。若你死了，把委任狀摘下來再戴上：它可能失效。聖騎士（人類和矮人）：{area:3197}的{npc:10838}會一次性索要20個{quest:5510}，換取“驅除邪惡”，給100聲望而非25。傳承特長“外交家”使所有獲取提高最多10%。",
+	["Scourgestones drop only while you wear it"] = "",
 	-- {quest:5510} Minion's Scourgestones
 	["{quest:5510}: keep them"] = "{quest:5510}：留著",
 	-- {area:201} Gahrron's Withering
@@ -162,6 +163,8 @@ return {
 	-- ["Minion's Scourgestones to Friendly"] = "爪牙的天譴石到友好",
 	-- ["Run {area:2279} (both wings) and {area:2057}, killing every Scourge you pass."] = "跑{area:2279}（兩個區域）和{area:2057}，擊殺沿途每一隻天譴軍團。",
 	-- ["{faction:529} to Exalted"] = "{faction:529}到崇拜",
+	-- ["{npc:10839} stands at the {area:152}, on the road from {zone:1420} into the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Wear the Commission trinket while you fight the Scourge: Scourgestones only drop while you wear it. {npc:11039} at {area:2268} gives the same Commission; you can only take one."] = "{npc:10839}站在{area:152}，位於從{zone:1420}進入{zone:1422}的路上。{object:2160}對所有人從中立200開始。打天災時戴上委任狀飾品：只有戴著它天災石才會掉落。{area:2268}的{npc:11039}給同樣的委任狀；你只能拿一個。",
+	-- ["{npc:10840} stands in {area:3197}, in the south of the {zone:1422}. {object:2160} starts at Neutral 200 for everyone. Wear the Commission trinket while you fight the Scourge: Scourgestones only drop while you wear it. {npc:11039} at {area:2268} gives the same Commission; you can only take one."] = "{npc:10840}站在{area:3197}，在{zone:1422}南部。{object:2160}對所有人從中立200開始。打天災時戴上委任狀飾品：只有戴著它天災石才會掉落。{area:2268}的{npc:11039}給同樣的委任狀；你只能拿一個。",
 	-- ["{object:2160} starts out Neutral. Take the Commission from {npc:10839} at {area:152} and wear it: in Classic, Scourgestones only drop while the {quest:5401} trinket is equipped. Forever's Legacy Diplomat perk increases reputation gains."] = "{object:2160}初始為中立。向{area:152}的{npc:10839}領取委任狀並裝備：在經典版中，只有裝備{quest:5401}飾品時才會掉落天譴石。Forever的傳承外交官天賦可提高聲望獲取。",
 	-- ["{object:2160} starts out Neutral. Take the Commission from {npc:10840} at {area:3197} and wear it: in Classic, Scourgestones only drop while the {quest:5401} trinket is equipped. Forever's Legacy Diplomat perk increases reputation gains."] = "{object:2160}初始為中立。向{area:3197}的{npc:10840}領取委任狀並裝備：在經典版中，只有裝備{quest:5401}飾品時才會掉落天譴石。Forever的傳承外交官天賦可提高聲望獲取。",
 	-- ["{quest:5401} (Horde)"] = "{quest:5401}（部落）",

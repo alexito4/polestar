@@ -62,6 +62,34 @@ fn zone_only_layers_hide_on_continent_and_world_maps_return_in_narrower_views_an
 	assert_eq!(out, json!({ "world": [2, 1, 1, 2, 1, 2], "minimap": 1 }));
 }
 
+// A dense layer (rares, treasures, a target's spawn spots: many pins) is a zone-and-narrower layer on the world map
+// and as present as any on the minimap; the target, the route and the layers that are not dense stay on a continent,
+// the world and the cosmos, and a dense pin's area goes with its pin. A view whose type the client does not say
+// (9005) shows the dense layer rather than lose it for no reason.
+#[test]
+fn dense_layers_show_on_zone_maps_and_the_minimap_never_on_a_continent_the_world_or_the_cosmos() {
+	let out = run(r#"
+		local kinds={ [9000]=3, [9002]=2, [9003]=1, [9004]=5, [9006]=0 }
+		for _,map in ipairs({9002,9003,9004,9005,9006}) do nav.maps[map]=nav.maps[9000] end
+		C_Map.GetMapInfo=function(map) return kinds[map] and {mapType=kinds[map]} end
+		Pins.SetLayer("rares.rare", {at(0,0), at(40,0,{area=40})}, {dense=true})
+		Pins.SetLayer("nav.target", {at(0,50)})
+		Pins.SetLayer("nav.route", {at(0,100)}, {minimap=false})
+		local seen={}
+		for _,map in ipairs({9000,9002,9003,9006,9004,9005,9000}) do
+			nav.showWorldMap(map)
+			local names={}
+			for _,f in ipairs(nav.pins()) do names[#names+1]=f.data.layer.name end
+			table.sort(names)
+			seen[#seen+1]={map,table.concat(names," "),#nav.pins("areas")}
+		end
+		emit({world=seen,minimap=frames("rares.rare")})
+	"#);
+	let zone = "nav.route nav.target rares.rare rares.rare";
+	let wide = "nav.route nav.target";
+	assert_eq!(out, json!({ "world": [[9000, zone, 1], [9002, wide, 0], [9003, wide, 0], [9006, wide, 0], [9004, zone, 1], [9005, zone, 1], [9000, zone, 1]], "minimap": 2 }));
+}
+
 // #2973: on a continent's map the quest layers' pins (summary layers) are one pin per zone, its badge their count and
 // its tooltip each layer's; a cave's pins count for its zone, areas wait for the zone's map, a layer without a
 // summary keeps its pins, and a click opens the zone's map. On the zone's map every pin is back.
@@ -337,6 +365,47 @@ fn a_pin_s_area_draws_a_disc_of_its_radius_in_yards_under_the_world_map_pins() {
 	let alpha = num(&out["alpha"]);
 	assert!(alpha > 0.0 && alpha < 0.5, "a faint disc");
 	assert_eq!(out["cleared"], 0);
+}
+
+// The objective areas of held quests (Quests/Tracker.lua) are no frames the mouse reads: a left click released within
+// a few pixels of its press, on the map and on no pin or button, goes to the pin of the disc or hull under it.
+#[test]
+fn a_left_click_on_an_area_or_a_hull_whose_pin_has_a_click_is_that_pin_s_click_a_drag_and_the_right_button_are_not() {
+	let out = run(r#"
+		WorldMapFrame.Child:SetSize(1000, 1000)
+		local clicks = {}
+		local function named(name) return function(button, owner) clicks[#clicks + 1] = name .. ":" .. tostring(button) .. ":" .. tostring(owner) end end
+		local function yards(wx, wy) local _, x, y = nav.mapPoint(wx, wy); return x, y end
+		local dx, dy = yards(400, -400)
+		Pins.SetLayer("quests.objectives", {
+			{ map = 9000, x = 30, y = 30, area = 60, areaOnly = true, onClick = named("disc") },
+			{ map = 9000, x = dx, y = dy, area = 1, areaOnly = true, hull = { 360, -360, 440, -360, 440, -440, 360, -440 }, onClick = named("hull") },
+			{ map = 9000, x = 80, y = 80, area = 60, areaOnly = true },
+		})
+		nav.showWorldMap(9000)
+		WorldMapFrame.ScrollContainer.IsMouseOver = function() return true end
+		local c = WorldMapFrame.Child
+		local l, t, s = c:GetLeft() or 0, c:GetTop() or 0, c:GetEffectiveScale() or 1
+		local function at(px, py, up)
+			stub.cursor = { (l + px / 100 * 1000) * s, (t - py / 100 * 1000) * s }
+			stub.fire("GLOBAL_MOUSE_DOWN", "LeftButton")
+			if up then stub.cursor = { stub.cursor[1] + up, stub.cursor[2] } end
+			stub.fire("GLOBAL_MOUSE_UP", "LeftButton")
+		end
+		at(30, 30)                      -- the disc's centre
+		at(31, 30)                      -- inside the disc
+		at(36, 30)                      -- outside it
+		at(dx, dy)                      -- the hull's centre
+		at(dx + 6, dy)                  -- beyond its edge
+		at(80, 80)                      -- an area with no click
+		at(30, 30, 10)                  -- a drag
+		local drag = #clicks
+		stub.fire("GLOBAL_MOUSE_DOWN", "RightButton"); stub.fire("GLOBAL_MOUSE_UP", "RightButton")
+		emit({ clicks = clicks, drag = drag, after = #clicks })"#);
+	let clicks: Vec<String> = out["clicks"].as_array().unwrap_or(&vec![]).iter().map(|c| c.as_str().unwrap().to_string()).collect();
+	assert_eq!(clicks, vec!["disc:LeftButton:nil", "disc:LeftButton:nil", "hull:LeftButton:nil"], "{out}");
+	assert_eq!(out["drag"], 3, "a drag is the map's panning");
+	assert_eq!(out["after"], 3, "so is the right button");
 }
 
 #[test]
@@ -1250,4 +1319,70 @@ fn moving_minimap_pins_dots_areas_and_hulls_moves_each_one_s_single_anchor_with_
 	assert_eq!(out["oneAnchor"], out["regions"], "each region keeps exactly one anchor");
 	assert_eq!(out["hidden"], 0, "every drawn region is shown");
 	assert_eq!(out["quest"], json!([0, 29.75]), "85 yd north at 0.35 px a yard");
+}
+
+// When a minimap addon parks Blizzard's Minimap at alpha 0 while keeping Minimap:IsVisible() true, Polestar treats it
+// as hidden: pins and trail hide, no position reads or draws run while walking, and everything redraws at the player's
+// current position once alpha returns to 1. Stubs lacking GetEffectiveAlpha keep drawing as before.
+#[test]
+fn an_alpha_zero_minimap_hides_pins_reads_no_position_and_redraws_when_alpha_returns() {
+	let out = run(&(READS.to_string()
+		+ r#"
+		nav.viewRadius = 200                             -- 140 px minimap: 0.35 px a yard
+		local pins = { at(100, 0) }
+		Pins.SetLayer("quests", pins, { world = false, minimap = true })
+		Pins.SetTrail({ { live = true, { c = 0, wx = 50, wy = 0 }, { c = 0, wx = 150, wy = 0 } } }, { world = false })
+		local watched, lastPx = 0, nil
+		Pins.WatchMinimapView("probe", function(_, px) watched = watched + 1; lastPx = px end)
+		stub.advance(1)                                  -- settle
+		local r = {
+			before = { pins = frames("quests"), dots = #Pins.GetTrailFrames("minimap") },
+		}
+		Minimap:SetAlpha(0)
+		stub.advance(0.2)
+		r.alphaZero = {
+			visible = Minimap:IsVisible(),
+			alpha = Minimap:GetEffectiveAlpha(),
+			pins = frames("quests"),
+			dots = #Pins.GetTrailFrames("minimap"),
+		}
+		stub.fire("PLAYER_STARTED_MOVING")
+		reads, watched = 0, 0
+		local draws = Pins.stats.draws
+		for i = 1, 120 do nav.place(i, 0); stub.advance(1 / 60) end -- 2 s, 120 yd north while alpha is 0
+		r.whileHidden = { reads, Pins.stats.draws - draws, watched, frames("quests") }
+		-- Alpha returns to 1 with no further movement: pins, trail and watchers update at x = 120.
+		reads, draws, watched = 0, Pins.stats.draws, 0
+		Minimap:SetAlpha(1)
+		stub.advance(0.2)
+		r.resumed = {
+			pins = frames("quests"),
+			dots = #Pins.GetTrailFrames("minimap"),
+			draws = Pins.stats.draws - draws,
+			watched = watched,
+			lastPx = lastPx,
+		}
+		-- Guard check: a minimap stub without GetEffectiveAlpha still counts as visible and draws.
+		local origGetAlpha = stub.Methods.GetEffectiveAlpha
+		stub.Methods.GetEffectiveAlpha = nil
+		nav.place(140, 0)
+		stub.advance(0.2)
+		local noMethodPins = frames("quests")
+		local noMethodVisible = Pins.MinimapVisible and Pins.MinimapVisible() or false
+		stub.Methods.GetEffectiveAlpha = origGetAlpha
+		r.noMethodPins, r.noMethodVisible = noMethodPins, noMethodVisible
+		emit(r)"#));
+	assert_eq!(out["before"]["pins"], 1, "baseline minimap pin drawn");
+	assert!(num(&out["before"]["dots"]) > 0.0, "baseline minimap trail drawn");
+	assert_eq!(out["alphaZero"]["visible"], true, "Minimap:IsVisible() stays true");
+	assert_eq!(num(&out["alphaZero"]["alpha"]), 0.0, "Minimap:GetEffectiveAlpha() is 0");
+	assert_eq!(out["alphaZero"]["pins"], 0, "minimap pins hide at alpha 0: {}", out["alphaZero"]);
+	assert_eq!(out["alphaZero"]["dots"], 0, "minimap trail hides at alpha 0: {}", out["alphaZero"]);
+	assert_eq!(out["whileHidden"], json!([0, 0, 0, 0]), "no position read, draw, watcher call or pins while alpha is 0");
+	assert_eq!(out["resumed"]["pins"], 1, "minimap pins return at alpha 1: {}", out["resumed"]);
+	assert!(num(&out["resumed"]["dots"]) > 0.0, "minimap trail returns at alpha 1: {}", out["resumed"]);
+	assert!(num(&out["resumed"]["draws"]) >= 1.0, "minimap redrew at alpha 1: {}", out["resumed"]);
+	assert!(num(&out["resumed"]["watched"]) >= 1.0 && num(&out["resumed"]["lastPx"]) == 120.0, "watchers hear updated player position: {}", out["resumed"]);
+	assert_eq!(out["noMethodPins"], 1, "missing GetEffectiveAlpha still draws pins");
+	assert_eq!(out["noMethodVisible"], true, "missing GetEffectiveAlpha defaults to visible");
 }

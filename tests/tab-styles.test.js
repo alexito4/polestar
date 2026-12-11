@@ -317,3 +317,89 @@ emit(res)`);
 	// The opaque look has its ground (the check sees a painted ground).
 	assert.ok(out.some((r) => r.style === 'standard' && Object.values(r.painted).length > 0), 'an opaque strip draws its ground');
 });
+
+// A tab's menu moves it along its strip: up and down in the side strip,
+// left and right in the styles along the top.
+test('the tab menu moves a side-strip tab up and down, other tabs left and right', () => {
+	const script = SCRIPT.replace(/Polestar\.Set\("guideWindow\.tabStyle", "edge"\)[\s\S]*$/, `
+Polestar.RegisterGuide({ id = "test/tabs2", pack = "test", title = "Tabs two", minLevel = 1, maxLevel = 20,
+	steps = { { goals = { { t = "accept", quest = 33, title = "Wolves Across the Border" } } } } })
+Polestar.Engine.OpenTab("test/tabs2", false)
+stub.advance(0.6)
+Polestar.Widgets.ShowMenu = function(anchor, items) stub.lastMenu = items end
+local function moves(tab)
+	GF.TabMenu(tab)
+	local out = {}
+	for _, it in ipairs(stub.lastMenu or {}) do
+		if it.text:find("^Move") then out[#out + 1] = { text = it.text, icon = it.icon } end
+	end
+	return out
+end
+Polestar.Set("guideWindow.tabStyle", "strip"); draw()
+local strip = moves(GF.TabStyleFrames().side.tabs[1])
+Polestar.Set("guideWindow.tabStyle", "edge"); draw()
+local edge = moves(GF.TabStyleFrames().edge.tabs[1])
+Polestar.Set("guideWindow.tabStyle", "underline"); draw()
+local underline = moves(GF.tabs[1])
+emit({ strip = strip, edge = edge, underline = underline })`);
+	const [out] = runAddon({ stubs: ['stub_world.lua'], addons: ['Polestar'], script }).emitted;
+	const across = [{ text: 'Move left', icon: 'chevron-left' }, { text: 'Move right', icon: 'chevron-right' }];
+	assert.deepEqual(out.strip, [{ text: 'Move up', icon: 'chevron-up' }, { text: 'Move down', icon: 'chevron-down' }]);
+	assert.deepEqual(out.edge, across);
+	assert.deepEqual(out.underline, across);
+});
+
+// The settings preview's copy over a stand-in engine with no step total (tests/lua/stub_ui.lua's) draws its
+// navigator's count, a profession tab's section counter included, without an error.
+test('a copy of the window draws its tabs and step count over an engine with no step total', () => {
+	const [out] = runAddon({
+		stubs: ['stub_ui.lua'],
+		addons: [{ name: 'Polestar', files: ['Core/Core.xml', 'Theme/Theme.xml', 'UI/UI.xml'] }],
+		script: `uistub.install()
+stub.login()
+Polestar.UI.LoadOptions()
+local GF = Polestar.UI.GuideFrame
+uistub.openTabs({ { uistub.elwynn, 3 }, { uistub.tailoring, 2 }, { uistub.stormwindRep, 2 } }, 2)
+stub.advance(1)
+local content = {}
+for _, k in ipairs(GF.CONTENT) do
+	content[k] = function(...) local E = Polestar.Engine; if E[k] then return E[k](...) end end
+end
+local copy = GF.Copy(UIParent, content)
+Polestar.Set("guideWindow.tabStyle", "strip"); stub.advance(1)
+copy.Draw()
+emit({ count = copy.parts.nav.Steps.Count:GetText(), side = copy.parts.tabSide ~= nil and copy.parts.tabSide:IsShown() })`,
+	}).emitted;
+	assert.equal(typeof out.count, 'string');
+	assert.equal(out.side, true);
+});
+
+// The strip's first cut after the window had no lines (the transparent
+// style, or a look change with no repaint after the cut): the pieces above
+// and below the lit tab, and the line given back afterwards, keep the
+// line's own alpha, not 1 (a bright line down the window's left edge).
+test('the side strip cut first made after the transparent style keeps the left line at its own alpha', () => {
+	const script = SCRIPT.replace(/Polestar\.Set\("guideWindow\.tabStyle", "edge"\); draw\(\)[\s\S]*$/, `
+		Polestar.Set("guideWindow.tabStyle", "strip")
+		Polestar.Set("ui.style", "transparent"); draw()
+		Polestar.Set("ui.style", "standard"); draw()
+		local border = F.psBorder
+		local left = border[3]
+		local own = {}
+		for _, t in ipairs(border) do own[t] = true end
+		local cut = { line = select(4, left:GetVertexColor()), pieces = {} }
+		for _, r in ipairs({ F:GetRegions() }) do
+			if not own[r] and r:IsShown() and r.GetVertexColor and r:GetWidth() == left:GetWidth() and r:GetLeft() == left:GetLeft()
+				and r:GetDrawLayer() == left:GetDrawLayer() and select(2, r:GetDrawLayer()) == select(2, left:GetDrawLayer()) then
+				cut.pieces[#cut.pieces + 1] = select(4, r:GetVertexColor())
+			end
+		end
+		Polestar.Set("guideWindow.tabStyle", "underline"); draw()
+		emit({ cut = cut, whole = select(4, left:GetVertexColor()), first = first.alpha })`);
+	const [out] = runAddon({ stubs: ['stub_world.lua'], addons: ['Polestar'], script }).emitted;
+	assert.ok(out.first > 0 && out.first < 1, `the line's own alpha: ${out.first}`);
+	assert.equal(out.cut.line, 0, 'the whole line is hidden beside the strip');
+	assert.equal(out.cut.pieces.length, 2, `two pieces stand for it: ${JSON.stringify(out)}`);
+	for (const a of out.cut.pieces) assert.equal(a, out.first, 'each piece at the line\'s own alpha');
+	assert.equal(out.whole, out.first, 'whole again with the underline style, at its own alpha');
+});

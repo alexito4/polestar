@@ -4,7 +4,7 @@ use super::{codex, run, run_scenario, run_with, ID};
 use forge_addontest::lua_value;
 use serde_json::json;
 
-const LOCAL: &str = "lookup/carried/9001";
+const LOCAL: &str = "lookup/zonehandins/9001";
 
 #[test]
 fn browse_lookup_offers_a_zone_errand_before_any_lookup_guides_exist() {
@@ -103,7 +103,7 @@ emit({ localMap=map(localGuide), localQuests=ids(localGuide), acrossMap=map(Pole
 	assert_eq!(
 		out,
 		json!({"localMap":9011,"localQuests":[7101],"acrossMap":9002,"acrossQuests":[7101],
-		"tabs":[LOCAL,"lookup/carried/9002",ID],"allQuests":[7101,7103,7104,7105,7106]})
+		"tabs":[LOCAL,"lookup/zonehandins/9002",ID],"allQuests":[7101,7103,7104,7105,7106]})
 	);
 }
 
@@ -119,19 +119,21 @@ assert(H.StartZone()); settle()
 E.SelectTab(1)
 w.moveTo(9002, 50, 50)
 w.onQuest(7102, {}); w.onQuest(7104, {}); stub.fire('QUEST_LOG_UPDATE'); settle()
-emit({ localQuests=ids(Polestar.Guides.Get('lookup/carried/9001')), all=ids(Polestar.Guides.Get('lookup/carried/log')),
+emit({ localQuests=ids(Polestar.Guides.Get('lookup/zonehandins/9001')), all=ids(Polestar.Guides.Get('lookup/carried/log')),
 	active=E.GetGuide().id, saved=Polestar.CharState() })
 "#,
 	);
 	assert_eq!(first["localQuests"], json!([7101, 7102]));
 	assert_eq!(first["all"], json!([7101, 7102, 7104]));
 	assert_eq!(first["active"], "test/current");
-	let saved = format!("PolestarCharDB = {}", lua_value(&first["saved"]));
+	// Exercise migration of the old fork's numeric zone tab.
+	let saved = format!("PolestarCharDB = {}", lua_value(&first["saved"]))
+		.replace("lookup/zonehandins/9001", "lookup/carried/9001");
 	let restored = run(
 		"w.moveTo(9002, 50, 50)",
 		Some(saved),
 		r#"
-local g = Polestar.Guides.Get('lookup/carried/9001')
+local g = Polestar.Guides.Get('lookup/zonehandins/9001')
 local waiting = notes(g)
 w.onQuest(7101, {}); w.onQuest(7104, {}); stub.fire('QUEST_LOG_UPDATE'); settle()
 emit({ waiting=waiting, title=g.title, localQuests=ids(Polestar.Guides.Get(g.id)), all=ids(Polestar.Guides.Get('lookup/carried/log')) })
@@ -152,4 +154,37 @@ emit({ id=id or false, why=why, tabs=tabIds(), loaded=C_AddOns.IsAddOnLoaded('Po
 "#,
 	);
 	assert_eq!(out, json!({"id":false,"why":"zone","tabs":["test/current"],"loaded":false}));
+}
+
+#[test]
+fn a_zone_guide_and_a_quest_guide_with_the_same_number_restore_independently() {
+	let mut data = codex();
+	let mut quest = data["quests"]["7104"].clone();
+	quest["id"] = json!(9001);
+	data["quests"]["9001"] = quest;
+	let ready = "w.onQuest(7101, {}); w.onQuest(9001, {})";
+	let first = run_with(
+		&data,
+		ready,
+		None,
+		r#"
+assert(H.StartZone())
+assert(H.Start(9001))
+settle()
+emit({ tabs=tabIds(), saved=Polestar.CharState() })
+"#,
+	);
+	assert_eq!(first["tabs"], json!([LOCAL, "lookup/carried/9001"]));
+	let saved = format!("PolestarCharDB = {}", lua_value(&first["saved"]));
+	let restored = run_with(
+		&data,
+		ready,
+		Some(saved),
+		r#"
+stub.fire('QUEST_LOG_UPDATE'); settle()
+emit({ zone=ids(Polestar.Guides.Get('lookup/zonehandins/9001')),
+	quest=ids(Polestar.Guides.Get('lookup/carried/9001')), active=E.GetGuide().id })
+"#,
+	);
+	assert_eq!(restored, json!({"zone":[7101],"quest":[9001],"active":"lookup/carried/9001"}));
 }
