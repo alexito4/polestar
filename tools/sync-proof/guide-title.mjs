@@ -1,3 +1,3 @@
 export function guideTitle(input) {
-  return { text: input, showMap: true };
+  return { text: input.trim(), showMap: true };
 }
