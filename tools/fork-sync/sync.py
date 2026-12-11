@@ -79,7 +79,7 @@ def push_to_fork(*refs):
         return
     # The built-in token has no Workflows permission. Keep the dedicated key
     # out of checkout credentials and use it only for upstream workflow edits.
-    if "without `workflows` permission" not in result.stderr:
+    if not re.search(r"without `?workflows`? permission", result.stderr):
         result.check_returncode()
     private_key = os.environ.get("FORK_PUBLISH_SSH_KEY")
     if not private_key:
@@ -224,6 +224,11 @@ def targeted(plan_data, workspace):
     for name, branch in plan_data["branches"].items():
         if not branch.get("sha"):
             continue
+        if branch["sha"] == branch["head"]:
+            # This job only gates a proposed branch update. The combined suite
+            # still tests the full resulting tree, including unchanged branches.
+            statuses[name] = True
+            continue
         print(f"::group::{name} at {branch['sha']}", flush=True)
         git("-C", workspace, "checkout", "--detach", "--force", branch["sha"])
         git("-C", workspace, "clean", "-fdx")
@@ -318,7 +323,8 @@ def resolve(data, diagnosis):
         body = json.dumps(payload).encode()
         signature = hmac.new(os.environ["T3_SIGNING_KEY"].encode(), body, hashlib.sha256).hexdigest()
         request = urllib.request.Request(os.environ["T3_WEBHOOK_URL"], data=body,
-                                         headers={"Content-Type": "application/json", "X-Hub-Signature-256": f"sha256={signature}"})
+                                         headers={"Content-Type": "application/json", "User-Agent": "PolestarForkSync/1.0",
+                                                  "X-Hub-Signature-256": f"sha256={signature}"})
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
                 if response.status != 202:
