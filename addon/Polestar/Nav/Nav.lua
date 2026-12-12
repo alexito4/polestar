@@ -517,6 +517,11 @@ function Nav.GetTarget()
 	return target
 end
 
+-- The pick waiting underneath a hold still belongs to whoever set it.
+function Nav.GetOverride()
+	return override
+end
+
 function Nav.IsOverride()
 	return target ~= nil and (target == override or (farm and target == farm.target)) or false
 end
@@ -947,6 +952,7 @@ local function sample(ux, uy, uc, pf)
 	-- walking maps have no floor there: the Wizard's Sanctum's chamber, #1970).
 	if tZ and dist <= max(r * 2, 20) and not (T and T.place) and not (flat and target.kind == "goto") then
 		local W = Nav.walk
+		if arrived and W and W.Track then W.Track(pc, px, py) end
 		local z = W and W.Floor and W.Floor(pc, px, py)
 		stacked = number(z) and not (area and area > 0) and stackedAt(z, tZ, dist)
 		if number(z) and (stacked or abs(z - tZ) > FLOOR_GAP or (W.OnApproachFloor and W.OnApproachFloor(tC, tX, tY, tZ, z))) then
