@@ -2782,7 +2782,14 @@ GF.Part(function(GF)
 					doneLine = string.format(L["%s is done."], label)
 				end
 			end
-			if choiceFrom then
+			local lookup = guide and guide.lookup
+			local step = lookup and lookup.kind == "zonehandins" and #guide.steps == 1 and guide.steps[1]
+			local note = step and #step.goals == 1 and step.goals[1]
+			if note and note.t == "note" then
+				glyph, color = "emblem", "accent"
+				empty.Title:SetText(guide.title)
+				empty.Text:SetText(note.text)
+			elseif choiceFrom then
 				-- Several zones to continue in: the card offers the choice (UI.RouteChoice).
 				empty.Text:SetText(doneLine)
 				GF.PlayNext.Choice(choiceFrom)
