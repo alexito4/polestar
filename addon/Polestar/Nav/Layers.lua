@@ -330,7 +330,7 @@ local function updateAreas(world, minimap, index, view)
 	local shown = {} -- goal places (placesOf), each with whether they are the target's goal's
 	if step then
 		local target = Nav.GetTarget()
-		local tg = target and target.stepIndex == index and target.goalIndex or nil
+		local tg = target and not target.hereGuide and target.stepIndex == index and target.goalIndex or nil
 		for _, v in ipairs(view.goals) do
 			local goal = (v.status == "active" or v.status == "pending") and step.goals and step.goals[v.index]
 			local places = placesOf(goal)
@@ -348,7 +348,7 @@ local function updateAreas(world, minimap, index, view)
 				for _, v in ipairs(s.goals) do
 					local goal = Engine.AlongGoal(v.step, v.index)
 					local places = placesOf(goal)
-					local mine = target and target.stepIndex == v.step and target.goalIndex == v.index or false
+					local mine = target and not target.hereGuide and target.stepIndex == v.step and target.goalIndex == v.index or false
 					if places and not (mine and places == goal) then
 						shown[#shown + 1], shown[#shown + 2], shown[#shown + 3] = places, mine, v.text or false
 						sig[#sig + 1], sig[#sig + 2] = places, mine
@@ -356,9 +356,9 @@ local function updateAreas(world, minimap, index, view)
 				end
 			end
 			local nearby = Engine.GetWhileHere and Engine.GetWhileHere()
-			local goal = nearby and Engine.AlongGoal(nearby.step, nearby.index)
+			local goal = nearby and (nearby.hereGoal or Engine.AlongGoal(nearby.step, nearby.index))
 			local places = placesOf(goal)
-			local mine = places and target and target.stepIndex == nearby.step and target.goalIndex == nearby.index
+			local mine = places and target and target.stepIndex == nearby.step and target.goalIndex == nearby.index and target.hereGuide == nearby.hereGuide
 			if mine and places ~= goal then
 				shown[#shown + 1], shown[#shown + 2], shown[#shown + 3] = places, mine, false
 				sig[#sig + 1], sig[#sig + 2] = places, mine
@@ -410,7 +410,7 @@ local function updateHere(world, minimap)
 	local target = Nav.GetTarget()
 	local lines = {}
 	for i, v in ipairs(ns.Get("behavior.whileHerePopups") and all or {}) do
-		if v.map and v.x and v.y and not (target and target.stepIndex == v.step and target.goalIndex == v.index) then
+		if v.map and v.x and v.y and not (target and target.stepIndex == v.step and target.goalIndex == v.index and target.hereGuide == v.hereGuide) then
 			lines[#lines + 1] = { v = v, i = i }
 		end
 	end
@@ -418,11 +418,15 @@ local function updateHere(world, minimap)
 	local s = hereSig
 	local same = s.n == #lines and s.r == r and s.g == g and s.b == b and s.world == world and s.minimap == minimap
 	for k, e in ipairs(lines) do
-		if same and (s[k] ~= e.v.appeared or s["i" .. k] ~= e.i) then same = false end
+		local v, prev = e.v, s["pos" .. k]
+		if same and (s[k] ~= v.appeared or s["i" .. k] ~= e.i
+			or (v.hereGuide and (not prev or prev.map ~= v.map or prev.x ~= v.x or prev.y ~= v.y or prev.f ~= v.f))) then same = false end
 	end
 	if same then return end
 	s.n, s.r, s.g, s.b, s.world, s.minimap = #lines, r, g, b, world, minimap
-	for k, e in ipairs(lines) do s[k], s["i" .. k] = e.v.appeared, e.i end
+	for k, e in ipairs(lines) do
+		s[k], s["i" .. k], s["pos" .. k] = e.v.appeared, e.i, e.v.hereGuide and e.v or nil
+	end
 	if #lines == 0 or not (world or minimap) then
 		Pins.ClearLayer(HERE)
 		Pins.ClearLayer(HERE_AREAS)
@@ -454,7 +458,7 @@ local function updateHere(world, minimap)
 				end,
 			}
 		end
-		local goal = Engine.AlongGoal and Engine.AlongGoal(v.step, v.index)
+		local goal = v.hereGoal or (Engine.AlongGoal and Engine.AlongGoal(v.step, v.index))
 		local places = placesOf(goal)
 		if places and places == goal then
 			pointMarks(areas, goal, r, g, b, 0.75, 0.4, text)

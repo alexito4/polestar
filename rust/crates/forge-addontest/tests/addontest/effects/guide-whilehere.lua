@@ -52,6 +52,35 @@ return {
 	probes = {
 		-- 50 yd from the vermin.
 		["behavior.whileHere"] = function() return panel(47.6, 37.6) end,
+		-- An optional pickup later in an inactive guide can appear while leveling remains selected.
+		["behavior.whileHereAllGuides"] = {
+			prepare = function()
+				Polestar.RegisterGuide({ id = "test/class-errand", pack = "test", title = "Class errand", category = "Class",
+					minLevel = 1, maxLevel = 10, steps = {
+						{ goals = { { t = "goto", map = 1429, x = 89, y = 90, r = 5 } } },
+						{ goals = { { t = "accept", quest = 7001, title = "Local pickup", npc = 197,
+							map = 1429, x = 25, y = 40, optional = true } } },
+					} })
+				assert(Polestar.Engine.OpenTab("test/class-errand", false))
+			end,
+			probe = function()
+				at(25, 40)
+				local E = Polestar.Engine
+				E.WhileHereTick(Polestar.Compat.GetPlayerWorldPosition())
+				local found = false
+				for _, row in ipairs(E.GetWhileHereList()) do
+					if row.quest == 7001 then found = row.hereSub end
+				end
+				at(47.6, 70.0)
+				return found
+			end,
+			cleanup = function()
+				local E = Polestar.Engine
+				for i, tab in ipairs(E.GetTabs()) do
+					if tab.guideId == "test/class-errand" then E.CloseTab(i, true); break end
+				end
+			end,
+		},
 		-- 250 yd from them: out of 180 yd's reach, within 400's.
 		["behavior.whileHereRadius"] = function() return panel(47.6, 47.6) end,
 		-- Walking up to them in a new stay in the zone (a line chimes once a stay): the chime for the new line.

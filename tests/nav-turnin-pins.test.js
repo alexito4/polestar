@@ -78,3 +78,23 @@ test('a While you\'re here hand-in line gets no mark on either map; a kill line 
 	assert.deepEqual(out.killWorld, ['nav.here:While you\'re here: Kill Bristleback Quilboar']);
 	assert.equal(out.killMinimap, 1);
 });
+
+test('nearby pins distinguish guides and follow the popup setting', () => {
+	const out = run(`
+		Polestar.Set("behavior.whileHerePopups", true)
+		local lines = {
+			{ step = 1, index = 1, hereGuide = "test/aimed", here = "kill", hereText = "Aimed", map = 9000, x = 30, y = 30, appeared = 1 },
+			{ step = 1, index = 1, hereGuide = "test/other", here = "kill", hereText = "Other guide", map = 9000, x = 40, y = 40, appeared = 2 },
+		}
+		function nav.Engine.GetWhileHereList() return lines end
+		nav.setWaypoint(wp(100, 0, "Aimed", { hereGuide = "test/aimed" }))
+		nav.showWorldMap(9000)
+		N.layers.Update()
+		local shown = pins()
+		Polestar.Set("behavior.whileHerePopups", false)
+		N.layers.Update()
+		emit({ shown = shown, hidden = pins(), minimap = #P.GetMinimapFrames("nav.here") })`);
+	assert.deepEqual(out.shown, ["nav.here:While you're here: Other guide", 'nav.target:Aimed']);
+	assert.deepEqual(out.hidden, ['nav.target:Aimed']);
+	assert.equal(out.minimap, 0);
+});

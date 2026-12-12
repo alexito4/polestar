@@ -1577,7 +1577,7 @@ function Buttons.ChooseQuestItem(view, raw)
 	local E = ns.Engine
 	local here = E and E.GetWhileHere and E.GetWhileHere()
 	if not (here and here.quest) then return nil end
-	local rg = E.AlongGoal and E.AlongGoal(here.step, here.index)
+	local rg = here.hereGoal or (E.AlongGoal and E.AlongGoal(here.step, here.index))
 	local item = here.t == "use" and (here.item or (rg and rg.item)) or nil
 	if item and Client.ItemCount(item) > 0 then return item end
 	item = logItem(here.quest)
@@ -2065,7 +2065,7 @@ local function addHereGoals(qdb, skip)
 	for _, v in ipairs(E.GetWhileHereList()) do
 		if v ~= skip and (v.t == "kill" or v.t == "collect") and QoL.Open(v) then
 			newGoal(v.t, v.step, v.index)
-			addGoalNames(v, E.AlongGoal(v.step, v.index) or v, qdb)
+			addGoalNames(v, v.hereGoal or E.AlongGoal(v.step, v.index) or v, qdb)
 		end
 	end
 end
@@ -2078,7 +2078,7 @@ local function hereAimed()
 	local wp = E.GetWaypoint()
 	if type(wp) ~= "table" or wp.goalIndex == nil then return nil end
 	for _, v in ipairs(E.GetWhileHereList()) do
-		if v.step == wp.stepIndex and v.index == wp.goalIndex then
+		if v.step == wp.stepIndex and v.index == wp.goalIndex and v.hereGuide == wp.hereGuide then
 			return (v.t == "kill" or v.t == "collect" or NPC_VERBS[v.t]) and QoL.Open(v) and v or nil
 		end
 	end
@@ -2535,7 +2535,7 @@ function Buttons.TargetNames(view, raw, npcs, here, cap, info)
 	local aimed = here and E and E.AlongGoal and hereAimed()
 	local aimedNpc = aimed and NPC_VERBS[aimed.t]
 	if aimed then
-		local ra = E.AlongGoal(aimed.step, aimed.index) or aimed
+		local ra = aimed.hereGoal or E.AlongGoal(aimed.step, aimed.index) or aimed
 		newGoal(aimed.t, aimed.step, aimed.index)
 		if aimedNpc then
 			local N, id = ns.Names, aimed.npc or ra.npc
