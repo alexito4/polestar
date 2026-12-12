@@ -88,7 +88,7 @@ local function collect(ids, quest, zone)
 				-- (carried/<quest id>) still show the entrance when asked directly.
 				p.inside[#p.inside + 1] = { quest = q, at = at }
 			else
-				local key = table.concat({ at.npc and "npc" or "object", at.npc or at.object, at.map, at.x, at.y, at.f or "l" }, ":")
+				local key = ns.RoutePlan.RecipientKey(at)
 				local stop = byKey[key]
 				if not stop then
 					stop = { key = key, at = at, inP = at, outP = at, deps = {}, quests = {} }

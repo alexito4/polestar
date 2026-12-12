@@ -725,6 +725,34 @@ local function finished(q)
 	return rec ~= nil and #(rec.objectives or {}) == 0
 end
 
+-- A provisional nearest-first order. A dependent stop waits for its
+-- prerequisite stops even when it is closer.
+function Plan.OrderStops(stops, from)
+	local order, used, here = {}, {}, from
+	for _ = 1, #stops do
+		local best, seconds
+		for i, stop in ipairs(stops) do
+			if not used[i] then
+				local ready = true
+				for _, dep in ipairs(stop.deps or {}) do
+					if not used[dep] then ready = false; break end
+				end
+				if ready then
+					local cost = here and stop.inP and ns.DirectTravelCost(here, stop.inP) or 1e9
+					if not best or cost < seconds then best, seconds = i, cost end
+				end
+			end
+		end
+		if not best then break end
+		order[#order + 1], used[best], here = best, true, stops[best].outP or here
+	end
+	return order
+end
+
+function Plan.RecipientKey(at)
+	return table.concat({ at.npc and "npc" or "object", at.npc or at.object, at.map, at.x, at.y, at.f or "l" }, ":")
+end
+
 -- The ready, non-failed quests in the current log, once each, in log order.
 -- With a quest id, consider just that log entry.
 -- Completion history is not readiness: a repeatable can be ready again.
