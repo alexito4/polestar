@@ -91,6 +91,7 @@ const HOMES = {
 	'qol.itemButton': ['questing', 'Buttons'],
 	'nav.castPrompt': ['questing'],
 	'qol.targetPlate': ['questing'],
+	'behavior.protectOpenGuideQuests': ['questing', 'Quest log'],
 	'maps.minimapButton': ['guidewindow', 'Show and hide'],
 	'ui.launcher': ['guidewindow', 'Show and hide'],
 	'nav.worldPins': ['map'],
@@ -304,7 +305,7 @@ test('pages and sections follow the player journey order', () => {
 	assert.deepEqual(out.tree.about, ['about', 'thanks']);
 	// By name: pr/settings-essentials puts an Essentials tab before them.
 	assert.deepEqual(out.questingTabs.filter((n) => n !== 'Essentials'), ['Quests', 'Rewards & gear', 'Buttons', 'Group']);
-	assert.ok(out.questsTabKeys <= 22, out.questsTabKeys);
+	assert.ok(out.questsTabKeys <= 23, `Questing has ${out.questsTabKeys} settings in Quests`);
 
 	assert.deepEqual(tabsOf(out, 'guide'), ['While you play', 'Automation', 'Arrow & routes']);
 	assert.deepEqual(sectionsOf(out, 'guide', 'While you play'), ['Dynamic Questing', 'Pause', 'Level pace']);

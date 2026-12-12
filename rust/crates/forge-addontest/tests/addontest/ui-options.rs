@@ -170,15 +170,15 @@ fn pages_by_order_in_the_tree_s_groups_a_page_with_nothing_to_set_left_out_recor
 		"",
 		FAKE_PAGE,
 	);
-	// Questing and Discovery fill from modules not loaded here; Gear registered no control: all left out of the
-	// list. Quality of Life shows Guide's trainer reminders, declared with the built-in pages. Community guides (a
+	// Questing shows the built-in quest protection setting. Discovery fills from modules not loaded here; Gear
+	// registered no control. Quality of Life shows Guide's trainer reminders, declared with the built-in pages. Community guides (a
 	// custom page) and Integrations (which says when it has nothing) are always there. The Look group holds the
 	// pages the look modules register (20-29), Setup 63-79, About from 80.
 	let tree = tree(&out["tree"]);
 	let groups: Vec<&str> = tree.iter().map(|(g, _)| g.as_str()).collect();
 	assert_eq!(groups, ["Guiding", "Look", "Setup", "About"]);
 	// The pages in the player's journey: Quests before Map; About opens its group.
-	assert_eq!(tree[0].1, ["Guide", "Quests", "Map", "Quality of Life"]);
+	assert_eq!(tree[0].1, ["Guide", "Questing", "Quests", "Map", "Quality of Life"]);
 	assert!(!tree[1].1.is_empty() && !tree[1].1.iter().any(|p| ["Guide", "Map", "Integrations", "About"].contains(&p.as_str())), "Look: {:?}", tree[1].1);
 	assert!(in_order(&tree[2].1, &["Integrations", "Community guides", "Gamepad"]), "Setup: {:?}", tree[2].1);
 	assert_eq!(tree[3].1, ["About", "Guiding Stars", "Recorder"]);

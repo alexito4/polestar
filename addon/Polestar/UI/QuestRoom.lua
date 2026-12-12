@@ -1,6 +1,6 @@
 -- Make room in the quest log: a small window listing the quests in the log
--- that no open route needs (RoutePlan.Unneeded: no tab's route nor a dungeon
--- open in a tab hands them in, or grey), each with its reason (what it is
+-- suggested for cleanup (RoutePlan.Cleanup protects quests in open guides),
+-- each with its reason (what it is
 -- worth, RoutePlan.Worth, where known) and its own Abandon button. A press asks
 -- through the game's own confirmation (Compat.AskAbandonQuest); nothing is
 -- ever abandoned without it. Opened by the guide window's full-log notice
@@ -86,11 +86,12 @@ end
 
 local function abandonPicked()
 	local toDrop = {}
+	local protected = ns.RoutePlan.ProtectedQuestGuides()
 	for i = 1, #shownQuests do
 		local q = shownQuests[i]
-		if picked[q] then toDrop[#toDrop + 1] = q end
+		if picked[q] and not protected[q] then toDrop[#toDrop + 1] = q end
 	end
-	if #toDrop == 0 then return end
+	if #toDrop == 0 then UI.LayoutQuestRoom(); return end
 	local dropped = 0
 	for i = 1, #toDrop do
 		local q = toDrop[i]
@@ -276,6 +277,10 @@ local function row(i)
 	end)
 	r.GuideMe.psPadLabel = r.GuideMe.psTip
 	r.Abandon = W.Button(r, L["Abandon"], function(self)
+		if ns.RoutePlan.ProtectedQuestGuides()[self.psQuest] then
+			UI.LayoutQuestRoom()
+			return
+		end
 		if not ns.Compat.AskAbandonQuest(self.psQuest) then ns.Print(L["Abandon it from your quest log."]) end
 	end, { ghost = true, danger = true, height = 24 })
 	r.Dungeon = W.IconButton(r, "icon-dungeon", 24, nil, function(self)
@@ -457,11 +462,13 @@ function UI.LayoutQuestRoom()
 		sections = { { list = list or {}, kind = "carried" } }
 	else
 		F.Title:SetText(L["Make room in your quest log"])
-		list = ns.RoutePlan.Unneeded()
+		list = ns.RoutePlan.Cleanup()
 		if list == nil then
 			F.Hint:SetText(L["The route ahead isn't settled yet (a guide to choose or load), so it can't say which quests it leaves behind."])
 		elseif #list == 0 then
-			F.Hint:SetText(L["The route hands in every quest in your log."])
+			F.Hint:SetText(L["No quests suggested for cleanup."])
+		elseif ns.RoutePlan.ProtectionOn() then
+			F.Hint:SetText(L["Quests in open guides are kept. Abandon asks in the game's own window first."])
 		else
 			F.Hint:SetText(L["The route doesn't need these: it never hands them in, or they no longer give XP. Abandon asks in the game's own window first."])
 		end
@@ -475,6 +482,7 @@ function UI.LayoutQuestRoom()
 	shownQuests = {}
 	local inList = {}
 	local y, guided = 0, carried and list ~= nil and #list > 0
+	local open = ns.RoutePlan.ProtectedQuestGuides()
 	local ri, hi = 0, 0
 	local itemActions, selected = false, {}
 	if items then
@@ -523,8 +531,9 @@ function UI.LayoutQuestRoom()
 			r.psTip = nil
 			local xp, known = nil, false
 			local left = 0
+			local owner = sec.kind ~= "later" and open[u.quest]
 			-- Quests a later guide hands in are kept: no tick to abandon them.
-			if tidy and sec.kind ~= "later" then
+			if tidy and sec.kind ~= "later" and not owner then
 				shownQuests[#shownQuests + 1] = u.quest
 				inList[u.quest] = true
 				r.Check:SetChecked(picked[u.quest] == true)
@@ -573,6 +582,14 @@ function UI.LayoutQuestRoom()
 				r.Why:SetText(why)
 				r.Abandon:Show()
 			end
+			if owner then
+				local why = L["In your open guide · %s"]:format(owner.title or owner.id)
+				local details = r.psTip or { r.Why:GetText() }
+				table.insert(details, 1, why)
+				r.Why:SetText(why)
+				r.psTip = details
+				r.Abandon:Hide()
+			end
 			-- The visible buttons, right to left: on the finished-quest lists the
 			-- quest's Guide me (only where its hand-in's place is known: no arrow
 			-- that leads nowhere) takes the right edge and other icons go to its
@@ -608,7 +625,10 @@ function UI.LayoutQuestRoom()
 	for q in pairs(picked) do
 		if not inList[q] then picked[q] = nil end
 	end
-	for i = ri + 1, #F.rows do F.rows[i]:Hide() end
+	for i = ri + 1, #F.rows do
+		F.rows[i].GuideMe:Hide()
+		F.rows[i]:Hide()
+	end
 	for i = hi + 1, #F.heads do F.heads[i]:Hide() end
 
 	-- Make room: every finished quest in the log, when there are any.
@@ -700,3 +720,14 @@ end
 
 ns.On("SHOW_QUEST_ROOM", function() UI.ShowQuestRoom() end)
 ns.On("QUEST_LOG_REFRESH", function() UI.LayoutQuestRoom() end)
+
+local function refreshQuests()
+	if F and F:IsShown() then UI.LayoutQuestRoom() end
+end
+ns.On("TABS_CHANGED", function()
+	-- A hand-in action can open a tab before it finishes closing this window.
+	if F and F:IsShown() then ns.After(0, refreshQuests) end
+end)
+ns.On("SETTING_CHANGED", function(path)
+	if path == "behavior.protectOpenGuideQuests" or path == "behavior" or path == "" then refreshQuests() end
+end)
