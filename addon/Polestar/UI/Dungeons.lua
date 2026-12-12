@@ -1074,6 +1074,8 @@ function DS.Build(parent, shell)
 	pg.Go.psTip = L["Set the arrow to the entrance."]
 	pg.GoQuiet = W.Button(over, L["Guide me to the entrance"], function() DS.GuideThere() end, { height = 28, icon = "icon-goto" })
 	pg.GoQuiet.psTip = pg.Go.psTip
+	pg.OpenRun = W.Button(over, L["Open Dungeon Guide"], function() DS.OpenGuide() end, { height = 28, icon = "icon-dungeon" })
+	pg.OpenRun:SetPoint("TOPRIGHT", art, "TOPRIGHT", -48, -32)
 	pg.MapBtn = W.Button(over, L["Show on map"], function() DS.ShowOnMap() end, { height = 28 })
 
 	pg.MapArt = ZoneArt.Create(pg.Body, MW - PAD * 2, MAP_H, "bg")
@@ -1538,7 +1540,9 @@ local function pageHeader(d)
 			prev = b
 		end
 	end
-	pg.Title:SetWidth(min(floor(pg.Title:GetStringWidth() + 1), MW - PAD * 2 - 140))
+	pg.OpenRun:SetShown(Dg.GuideEnabled())
+	local runWidth = pg.OpenRun:IsShown() and pg.OpenRun:GetWidth() + 28 or 0
+	pg.Title:SetWidth(min(floor(pg.Title:GetStringWidth() + 1), MW - PAD * 2 - 140 - runWidth))
 	local subW = MW - PAD - 24 - used - (PAD - 12)
 	pg.Sub:SetWidth(subW)
 	pg.Sub:SetText(factLines(pg.Sub, facts, subW))
@@ -2679,6 +2683,12 @@ local function openPlanned(open, key, nothing)
 	return nil, reason
 end
 
+function DS.OpenGuide()
+	local Dg = D()
+	if not (page and Dg and Dg.GuideEnabled()) then return nil end
+	return openPlanned(Dg.OpenDungeonGuide, page)
+end
+
 -- The page's pick-up guide; nothing to pick up says so instead.
 function DS.PickUp()
 	local Dg = D()
@@ -2689,11 +2699,14 @@ end
 
 -- A dungeon's hand-in guide (the page's, or `key`'s from the finished
 -- pick-up guide); nothing finished says what is still open instead.
-function DS.HandIn(key)
+function DS.HandIn(key, inGuide)
 	local Dg = D()
+	if not (Dg and Dg.HandIn and (key or page)) then return nil end
+	-- From the dungeon page, reuse an open Dungeon Guide for this run.
+	local reuse = inGuide or (key == nil and Dg.DungeonGuideTab(page))
 	key = key or page
-	if not (key and Dg and Dg.HandIn) then return nil end
-	return openPlanned(Dg.HandIn, key, function() return Dg.HandinText(Dg.HandinPlan(key)) end)
+	local open = reuse and Dg.DungeonGuideHandIn or Dg.HandIn
+	return openPlanned(open, key, function() return Dg.HandinText(Dg.HandinPlan(key)) end)
 end
 
 -- The dungeons chosen for one route (the cards' checkboxes, kept per character):

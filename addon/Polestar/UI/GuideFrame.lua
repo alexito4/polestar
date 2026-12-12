@@ -2532,7 +2532,8 @@ GF.Part(function(GF)
 	-- the dungeon's key | nil.
 	local function pickupKey(guide)
 		local lk, Dg = guide and guide.lookup, ns.Dungeons
-		if not (lk and lk.kind == "pickup" and Dg and Dg.HandinPlan and UI.DungeonsSection) then return nil end
+		if not (lk and Dg and Dg.HandinPlan and UI.DungeonsSection) then return nil end
+		if lk.kind ~= "pickup" and not Dg.DungeonGuideKey(guide) then return nil end
 		local plan = Dg.HandinPlan(lk.id)
 		if not plan or #plan.hand + #plan.unfinished + #plan.inside + #plan.unplaced == 0 then return nil end
 		return lk.id
@@ -2796,10 +2797,11 @@ GF.Part(function(GF)
 			elseif afterRun then
 				-- A dungeon's pick-up guide ends at the entrance, before the run: nothing is
 				-- complete yet; after the run its quests are handed in (Dungeons/Handin.lua).
-				empty.Title:SetText(L["Quests picked up"])
+				local run = ns.Dungeons.DungeonGuideKey(guide)
+				empty.Title:SetText(run and guide.title or L["Quests picked up"])
 				empty.Text:SetText(L["After the run: hand them in and take the follow-ups."])
 				W.SetButtonText(empty.Primary, L["Hand in the quests"])
-				empty.Primary.psAction = function() UI.DungeonsSection.HandIn(afterRun) end
+				empty.Primary.psAction = function() UI.DungeonsSection.HandIn(afterRun, run ~= nil) end
 				empty.Primary:Show()
 				W.SetButtonText(empty.Secondary, L["Choose a guide"])
 				empty.Secondary.psAction = function() UI.ShowPicker() end

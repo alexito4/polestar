@@ -1,4 +1,5 @@
 -- env: world
+-- codex: lookup.json
 -- The Discovery page's Dungeons tab (Dungeons/Dungeons.lua; UI/Dungeons.lua, UI/DungeonToast.lua): the hub's
 -- Dungeons section opened, and a level-up into a dungeon's range. The Dungeons pack's data (built from the
 -- client and the Codex, not in this world) is one dungeon's summary and pick-up plan in its place.
@@ -30,6 +31,25 @@ return {
 			if PolestarPicker then PolestarPicker:Hide() end
 			return out
 		end,
+		-- The public dungeon data is not present in this fixture. Give the guide builder one pickup step
+		-- and observe whether opening it adds a real tab and makes it visible as the active guide.
+		["dungeons.guide"] = {
+			probe = function()
+				local D, E = Polestar.Dungeons, Polestar.Engine
+				local load, get, pickup = D.Load, D.Get, D.PickupGuide
+				D.Load = function() return true end
+				D.Get = function(key) if key == "rfc" then return D.List()[1] end return get(key) end
+				D.PickupGuide = function()
+					return { steps = { { goals = { { t = "goto", map = 1429, x = 80, y = 80 } } } } }
+				end
+				local id = D.OpenDungeonGuide("rfc")
+				local active = id and E.GetGuide() and E.GetGuide().id == id
+				local tab = D.DungeonGuideTab("rfc")
+				if tab then E.CloseTab(tab, true) end
+				D.Load, D.Get, D.PickupGuide = load, get, pickup
+				return active and tab and id or false
+			end,
+		},
 		-- A level-up into the dungeon's range: its heads-up card ("Ragefire Chasm is open to you"). Each read levels the
 		-- character up (once: no reads over a profile switch beside the runner's three).
 		["dungeons.headsUp"] = { once = true, probe = function()
