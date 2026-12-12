@@ -1173,6 +1173,53 @@ O.HomeOf = homeOf
 -- (Polestar/Theme/Widgets.lua).
 O.Ref = W.Ref
 
+-- Fork-only shortcuts. A shared feature's setting is registered on its home page.
+do
+	local page = L["Customizations"]
+	local function stepMapItem()
+		local E, GF = ns.Engine, UI.GuideFrame
+		if not (E and GF and GF.StepMapMenuItem) then return nil end
+		return GF.StepMapMenuItem(E.GetStepView(E.GetStepIndex(), true))
+	end
+
+	add({ page = page, key = "customizations", group = "setup", icon = "sliders", order = 62,
+		section = L["Guides"], controls = {
+		W.Ref("toggle", "behavior.whileHere"),
+		W.Ref("toggle", "behavior.whileHereAllGuides"),
+		W.Ref("toggle", "lookup.farming"),
+		W.Ref("toggle", "dungeons.guide"),
+		{ kind = "button", button = L["View tabs"], label = L["More guide tabs"], onClick = function()
+			if win then win:Hide() end
+			UI.ShowPicker()
+			UI.Picker.SetView("current")
+		end },
+		{ kind = "button", button = L["Show current step"], label = L["Show on map"],
+			help = L["Right-click any located objective or guide step to show it on the map."],
+			disabled = function() return stepMapItem() == nil end,
+			onClick = function()
+				local item = stepMapItem()
+				if not item then return end
+				if win and not ns.Compat.InCombat() then win:Hide() end
+				item.onClick()
+			end },
+	} }, true)
+	add({ page = page, section = L["Targeting"], controls = {
+		W.Ref("toggle", "qol.targetButton"),
+		W.Ref("toggle", "qol.targetSimple"),
+		W.Ref("toggle", "qol.targetDropStats"),
+	} }, true)
+	add({ page = page, section = L["Quest log"], controls = {
+		W.Ref("toggle", "behavior.protectOpenGuideQuests"),
+		{ kind = "button", button = L["Review"], label = L["Quest items"], onClick = function()
+			if win then win:Hide() end
+			UI.ShowQuestRoom("items")
+		end },
+		{ kind = "button", button = L["Route"], label = L["Hand in quests in this zone"], onClick = function()
+			if ns.Handins.StartZone() and win then win:Hide() end
+		end },
+	} }, true)
+end
+
 -- What Lite Mode hides from Settings (pages, tabs, sections and individual
 -- controls that belong to QoL, alerts, gear, Lookup, Discovery or extras).
 -- Controls stay registered with their defaults so switching back to Full Mode

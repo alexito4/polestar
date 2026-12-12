@@ -102,6 +102,7 @@ const GROUPS: &[Group] = &[
 	Group { name: "pause", src: include_str!("effects/pause.lua") },
 	Group { name: "general", src: include_str!("effects/general.lua") },
 	Group { name: "groupfinder", src: include_str!("effects/groupfinder.lua") },
+	Group { name: "customizations", src: include_str!("effects/customizations.lua") },
 ];
 
 // A guide whose first step is Marshal McBride's Kobold Camp Cleanup and every later step a dungeon's (`when dungeon`,
@@ -885,6 +886,11 @@ fn pause() {
 #[test]
 fn general() {
 	check("general");
+}
+
+#[test]
+fn customizations() {
+	check("customizations");
 }
 
 // Every sound Polestar plays has its switch on Setup > Sounds (Polestar_Options/UI/Sounds.lua), in this
