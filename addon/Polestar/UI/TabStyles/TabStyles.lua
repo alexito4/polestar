@@ -27,28 +27,6 @@ ns.UI.GuideFrame.Part(function(GF)
 
 	local function openPicker() UI.ShowPicker({ newTab = true }) end
 
-	-- A 1px edge on the sides of `f` that `sides` names ("TOP", "LEFT",
-	-- "RIGHT", "BOTTOM"), in the border wash.
-	local function edges(f, sides)
-		local out = {}
-		for _, side in ipairs(sides) do
-			local t = f:CreateTexture(nil, "BORDER")
-			t:SetTexture(Theme.Media("white"))
-			if side == "TOP" or side == "BOTTOM" then
-				t:SetPoint(side .. "LEFT", f, side .. "LEFT", 0, 0)
-				t:SetPoint(side .. "RIGHT", f, side .. "RIGHT", 0, 0)
-				W.Painter(t, function(x) x:SetHeight(Theme.Pixel(f)) end)
-			else
-				t:SetPoint("TOP" .. side, f, "TOP" .. side, 0, 0)
-				t:SetPoint("BOTTOM" .. side, f, "BOTTOM" .. side, 0, 0)
-				W.Painter(t, function(x) x:SetWidth(Theme.Pixel(f)) end)
-			end
-			W.Color(t, "border")
-			out[#out + 1] = t
-		end
-		return out
-	end
-
 	-- A tab frame in the window's own paint (an edge tab, the side strip):
 	-- the skin's ground, border and shadow as the window has them (a
 	-- guide window's, psGuide), so every look and theme carries over. The
@@ -98,19 +76,18 @@ ns.UI.GuideFrame.Part(function(GF)
 		b.Icon = b:CreateTexture(nil, "ARTWORK")
 		b.Icon:SetSize(13, 13)
 		b.Icon:SetPoint("CENTER", b, "CENTER", 0, 0)
-		W.Color(b.Icon, "textMuted")
-		if style == "edge" and kind == "tab" then
+		W.Color(b.Icon, kind == "add" and "icon" or "textMuted")
+		if style == "edge" then
 			-- The window's own paint (windowPaint), its foot open on the window.
 			windowPaint(b, function() return GF.BarsBottom() and 1 or 2 end)
 			b.Ground:Hide()
-			b.Bar:SetHeight(2)
-		elseif style == "edge" then
-			b.Edges = edges(b, { "TOP", "LEFT", "RIGHT" })
 			b.Bar:SetHeight(2)
 		else
 			b.Bar:SetWidth(2)
 		end
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
+		-- Its parts for a skin's hooks.guideTab, with the style they are drawn in.
+		b.psParts = { selected = b.Selected, bar = b.Bar, icon = b.Icon, style = style, add = kind == "add" or nil }
 		if kind == "tab" then
 			b:SetScript("OnClick", ns.Hook("click TabStyles b", GF.TabClick))
 			-- A resting tab's glyph lights a step on hover; a guide's own art comes up to its full colours.
@@ -124,8 +101,6 @@ ns.UI.GuideFrame.Part(function(GF)
 				if not self.psActive then GF.PaintTabIcon(self.Icon, self, false) end
 				W.HideTooltip(self)
 			end)
-			-- Its parts for a skin's hooks.guideTab, with the style they are drawn in.
-			b.psParts = { selected = b.Selected, bar = b.Bar, icon = b.Icon, style = style }
 		else
 			local overflow = kind == "overflow"
 			b.psTip = overflow and L["Open tabs"] or L["Open a guide in a new tab"]
@@ -135,12 +110,12 @@ ns.UI.GuideFrame.Part(function(GF)
 				if overflow then GF.ShowTabOverflow(self) else openPicker() end
 			end))
 			b:SetScript("OnEnter", function(self)
-				if self:IsEnabled() then W.Color(self.Icon, "text") end
+				if self:IsEnabled() then W.Color(self.Icon, "iconHover") end
 				if style == "edge" then GF.TipAbove(self, self.psTip or "") else W.Tooltip(self, "ANCHOR_LEFT", self.psTip or "") end
 				GF.HoverIn()
 			end)
 			b:SetScript("OnLeave", function(self)
-				W.Color(self.Icon, "textMuted", self:IsEnabled() and 1 or 0.35)
+				W.Color(self.Icon, "icon", self:IsEnabled() and 1 or 0.35)
 				W.HideTooltip(self)
 			end)
 		end
@@ -232,10 +207,6 @@ ns.UI.GuideFrame.Part(function(GF)
 		e.tabs = {}
 		e.Add = iconTab(e, "add", "edge")
 		e.Overflow = iconTab(e, "overflow", "edge")
-		for _, b in ipairs({ e.Add, e.Overflow }) do
-			b.Ground:Hide()
-			for _, t in ipairs(b.Edges) do W.Color(t, "border", 0.6) end
-		end
 		e:Hide()
 		return GF.AdoptTabFrame("edge", e)
 	end
@@ -269,7 +240,15 @@ ns.UI.GuideFrame.Part(function(GF)
 		end
 		if rawget(b, "Ground") then b.Ground:SetAlpha(a) end
 		if rawget(b, "Selected") then b.Selected:SetAlpha(a) end
-		for _, t in ipairs(rawget(b, "Edges") or {}) do t:SetShown(not F.psBare) end
+	end
+
+	local function paintAddIcon(b)
+		local enabled = b:IsEnabled()
+		if enabled and b.IsMouseOver and b:IsMouseOver() then
+			W.Color(b.Icon, "iconHover")
+		else
+			W.Color(b.Icon, "icon", enabled and 1 or 0.35)
+		end
 	end
 
 	local function paintIconTab(b, active)
@@ -374,12 +353,6 @@ ns.UI.GuideFrame.Part(function(GF)
 		for t, c in pairs(cuts) do
 			if c.on and not live[t] then c.on = false; c.l:Hide(); c.r:Hide(); t:SetAlpha(c.alpha or 1) end
 		end
-		-- The tab's own sides and cap in the window border's colour, so the
-		-- two outlines meet in one colour.
-		local border = rawget(F, "psBorder")
-		local line = border and border[bottom and 2 or 1]
-		local token = (line and line:IsShown()) and "windowBorder" or "border"
-		for _, e in ipairs(rawget(b, "Edges") or {}) do W.Color(e, token) end
 	end
 
 	-- The side strip's lit tab: the window's left line cut beside it (the
@@ -491,13 +464,13 @@ ns.UI.GuideFrame.Part(function(GF)
 		e.Add:SetSize(EDGE_W, EDGE_H)
 		e.Add:ClearAllPoints()
 		e.Add:SetPoint(foot .. "LEFT", e, foot .. "LEFT", x, lift)
+		e.Add:SetFrameLevel(e:GetFrameLevel() + 1)
+		paintAddIcon(e.Add)
+		Theme.SkinHook("guideTab", e.Add, e.Add.psParts, false)
 		for _, b in ipairs(e.tabs) do ground(b) end
 		ground(e.Add)
 		e:Show()
 		if on and on:IsShown() then cutUnder(on, bottom) else uncut() end
-		for _, b in ipairs(e.tabs) do
-			if b ~= on then for _, t in ipairs(rawget(b, "Edges") or {}) do W.Color(t, "border") end end
-		end
 	end
 
 	local function renderSide(tabs, active)
@@ -551,6 +524,8 @@ ns.UI.GuideFrame.Part(function(GF)
 		s.Add:SetSize(SIDE_BTN_W, SIDE_BTN_H)
 		s.Add:ClearAllPoints()
 		s.Add:SetPoint("TOPLEFT", s, "TOPLEFT", SIDE_PAD - 1, -y)
+		paintAddIcon(s.Add)
+		Theme.SkinHook("guideTab", s.Add, s.Add.psParts, false)
 		s:SetHeight(y + SIDE_BTN_H + SIDE_PAD)
 		for _, b in ipairs(s.tabs) do ground(b) end
 		ground(s.Add)
