@@ -60,6 +60,7 @@ local shownQuests = {}  -- ordered quest ids currently shown in tidy mode
 -- What a quest's hand-in status means for the player.
 local WHY = {
 	missed = L["The route passed its hand-in"],
+	passed = L["Passed by the guide: its condition did not hold when you got there"],
 	skipped = L["You skipped its hand-in"],
 	unplanned = L["Not handed in on this route"],
 	grey = L["Grey: no XP any more"],
@@ -78,13 +79,16 @@ local function syncPicked()
 end
 
 local function abandonPicked()
+	-- Revalidate the open list against live route state (e.g. reputation or dungeon changes)
+	-- before abandoning anything selected earlier.
+	UI.LayoutQuestRoom()
 	local toDrop = {}
 	local protected = ns.RoutePlan.ProtectedQuestGuides()
 	for i = 1, #shownQuests do
 		local q = shownQuests[i]
 		if picked[q] and not protected[q] then toDrop[#toDrop + 1] = q end
 	end
-	if #toDrop == 0 then UI.LayoutQuestRoom(); return end
+	if #toDrop == 0 then return end
 	local dropped = 0
 	for i = 1, #toDrop do
 		local q = toDrop[i]
@@ -612,3 +616,6 @@ end)
 ns.On("SETTING_CHANGED", function(path)
 	if path == "behavior.protectOpenGuideQuests" or path == "behavior" or path == "" then refreshQuests() end
 end)
+ns.On("CARRIED_CHANGED", function() UI.LayoutQuestRoom() end)
+ns.RegisterEvent("UPDATE_FACTION", function() UI.LayoutQuestRoom() end)
+ns.RegisterEvent("CHAT_MSG_COMBAT_FACTION_CHANGE", function() UI.LayoutQuestRoom() end)
